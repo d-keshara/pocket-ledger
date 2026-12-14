@@ -776,6 +776,8 @@ input.switch:disabled { opacity: .5; cursor: default; }
 .alert.backup > svg { color: var(--accent); }
 .alert.backup > div:first-of-type { flex: 1; min-width: 220px; }
 .alert-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.alert.rem-due { align-items: center; flex-wrap: wrap; }
+.alert.rem-due > div:first-of-type { flex: 1; min-width: 200px; }
 
 /* onboarding */
 .welcome { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 30px; background: var(--side); }

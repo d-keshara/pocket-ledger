@@ -2288,6 +2288,34 @@ describe('balance forecast and payday', () => {
 describe('reminders', () => {
   const rem = (S, o) => { const x = { id: 'm' + S.reminders.length, title: 'School fees', date: '2026-10-14', amount: 3000, dir: 'out', frequency: '', anchorDay: 14, done: false, ...o }; S.reminders.push(x); return x; };
 
+  test('Home shows an overdue reminder, and Done there finishes it', (t) => {
+    const { L, S, doc, close } = makeApp(); t.after(close); // today: 7 Oct
+    rem(S, { title: 'School fees', date: '2026-10-05', amount: 3000 });
+    rem(S, { title: 'Later', date: '2026-10-20' });
+    L.ui.view = 'dashboard'; L.render();
+    const card = doc.querySelector('.rem-due');
+    assert.ok(card, 'the card is on Home');
+    assert.match(card.textContent, /School fees was on .*5 Oct.*3,000/);
+    doc.querySelector('[data-rem-done]').click();
+    assert.equal(S.reminders[0].done, true);
+    assert.equal(doc.querySelector('.rem-due'), null, 'gone once done');
+  });
+
+  test('several overdue: one line with the count, See them opens the Calendar; a repeating one moves on', (t) => {
+    const { L, S, doc, close } = makeApp(); t.after(close);
+    rem(S, { title: 'Gym', date: '2026-10-01', frequency: 'monthly', anchorDay: 1 });
+    rem(S, { title: 'Insurance', date: '2026-10-06' });
+    L.ui.view = 'dashboard'; L.render();
+    assert.match(doc.querySelector('.rem-due').textContent, /2 reminders are overdue: Gym, Insurance/);
+    doc.querySelector('#remSeeAll').click();
+    assert.ok(doc.querySelector('.cal-soon'), 'the Calendar is open');
+    L.closeModal?.(); L.ui.view = 'dashboard'; L.render();
+    S.reminders[1].done = true; L.render();
+    doc.querySelector('[data-rem-done]').click();
+    assert.equal(S.reminders[0].date, '2026-11-01', 'Gym moves on to next month');
+    assert.equal(S.reminders[0].done, false);
+  });
+
   test('new data and old backups both have a reminders list', (t) => {
     const { L, S, close } = makeApp(); t.after(close);
     assert.deepEqual([...S.reminders], []);

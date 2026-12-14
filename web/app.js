@@ -1012,8 +1012,7 @@ function viewCalendar() {
     ${!dayEvs.length && !dayList.length ? `<p class="hint cal-none">Nothing on this day${sel < t ? '' : ' yet'}.</p>` : ''}
     <div class="cal-adds"><button class="btn small" type="button" data-cal-add="expense">${icon('plus')}Expense</button><button class="btn small" type="button" data-cal-add="income">${icon('plus')}Income</button><button class="btn small" type="button" data-cal-remind>${icon('bell')}Reminder</button></div></div>`;
   // Reminders whose day has passed without being marked done come first, in red.
-  const overdue = state.reminders.filter((x) => !x.done && x.date < t).sort((a, b) => a.date.localeCompare(b.date))
-    .map((x) => ({ kind: 'remind', date: x.date, label: x.title, amount: remAmount(x), remId: x.id, overdue: true }));
+  const overdue = overdueReminders().map((x) => ({ kind: 'remind', date: x.date, label: x.title, amount: remAmount(x), remId: x.id, overdue: true }));
   const soon = [...overdue, ...calEvents(t, addDays(t, 30))].slice(0, 8);
   const soonPanel = `<div class="panel cal-soon"><h2>Coming up <small>next 30 days</small></h2>
     ${soon.length ? soon.map((e) => evRow(e, true)).join('') : `<p class="hint cal-none">Nothing coming up. Schedule your rent, salary and bills, add a reminder, or give a savings goal a target date, and they show here and on the calendar.</p>
@@ -1066,6 +1065,14 @@ function bindCalendar(root) {
 /* A note on a date ("School fees", "Insurance renewal"), maybe with an amount and a repeat. With an amount it counts
    in the expected balance; the phone reminds on the morning of the day. Marking a repeating one done moves it on. */
 const remAmount = (x) => (x.amount ? (x.dir === 'in' ? x.amount : -x.amount) : 0);
+/* Reminders whose day has passed without being marked done, oldest first. */
+const overdueReminders = () => state.reminders.filter((x) => !x.done && x.date < today()).sort((a, b) => a.date.localeCompare(b.date));
+/* Done (from its form or from Home): a repeating one moves on to its next date, a one-off is finished. */
+function reminderDone(x) {
+  if (x.frequency) { x.date = nextOccurrence(x, x.date); toast(`Done. Next one: ${fmtDate(x.date, { full: true })}`); }
+  else { x.done = true; toast('Reminder done'); }
+  save(); render();
+}
 const REM_REPEATS = [['', 'Doesn’t repeat'], ['weekly', FREQ.weekly], ['monthly', FREQ.monthly], ['yearly', FREQ.yearly]];
 function reminderForm(saved = {}) {
   const r = { dir: 'out', frequency: '', ...saved };
@@ -1112,12 +1119,7 @@ function reminderForm(saved = {}) {
         if (box && !mainOn) await turnOnNotify('reminders');
       };
       const done = $('#mDone', m);
-      if (done) done.onclick = () => {
-        const x = state.reminders.find((y) => y.id === r.id);
-        if (x.frequency) { x.date = nextOccurrence(x, x.date); toast(`Done. Next one: ${fmtDate(x.date, { full: true })}`); }
-        else { x.done = true; toast('Reminder done'); }
-        save(); closeModal(); render();
-      };
+      if (done) done.onclick = () => { closeModal(); reminderDone(state.reminders.find((y) => y.id === r.id)); };
       const del = $('#mDel', m);
       if (del) del.onclick = () => {
         const i = state.reminders.findIndex((x) => x.id === r.id); const [gone] = state.reminders.splice(i, 1);
@@ -1239,7 +1241,7 @@ function viewHomeAes() {
       ${card}
       <section class="aes-card"><h2 class="aes-h">Your week</h2>${weekDots(w)}</section>
       <div class="qa">${quick}</div>
-      ${alertHtml}${backupCard()}
+      ${alertHtml}${overdueCard()}${backupCard()}
       <section class="aes-card"><h2 class="aes-h">Recently <button class="link-btn" type="button" data-go="transactions">See all</button></h2>
         ${recent.length ? `<div class="tx-list">${recent.map(txRow).join('')}</div>` : empty('list', 'Nothing here yet', 'Tap Expense when you spend something, and it shows here.')}</section>
     </div>`;
@@ -1337,6 +1339,7 @@ function viewDashboard() {
     <div class="actions"><button class="btn" data-add="income">${icon('plus')}Income</button><button class="btn primary" data-add="expense">${icon('plus')}Expense</button><button class="btn calc-open" data-calc-pad aria-label="Calculator" title="Calculator">${icon('calc')}</button><button class="btn calc-open" id="openCal" aria-label="Calendar" title="Calendar">${icon('calendar')}</button></div></div>
     <section class="runway" aria-label="Today and this week">${lead}<div class="days">${daysHtml}</div>${notes}</section>
     ${alertHtml}
+    ${overdueCard()}
     ${backupCard()}
     <div class="stats">
       <div class="stat"><div class="k">Total balance</div><div class="v ${totalBalance() < 0 ? 'neg' : ''}">${moneyHtml(totalBalance())}</div><div class="d">${state.accounts.length} account${state.accounts.length === 1 ? '' : 's'}</div></div>
@@ -1357,6 +1360,17 @@ function viewDashboard() {
         ${upcoming.length ? `<div class="tx-list">${upcoming.map((r) => `<div class="tx"><div class="glyph" style="background:${cat(r.categoryId)?.color || '#5f6b66'}">${esc(catName(r.categoryId)[0])}</div><div style="min-width:0"><div class="t1">${esc(r.note || catName(r.categoryId))}</div><div class="t2">${fmtDate(r.nextDate)} · ${FREQ[r.frequency]}</div></div><div class="amt ${r.type === 'income' ? 'pos' : ''}">${moneyHtml(r.type === 'income' ? r.amount : -r.amount, { sign: true })}</div><div></div></div>`).join('')}</div>`
         : empty('repeat', 'Nothing scheduled', 'Add salary, rent or subscriptions once and they’ll be logged automatically.', `<button class="btn" data-go="recurring">Schedule a payment</button>`)}</div>
     </div>`;
+}
+
+/* Home: reminders whose day has passed, so one isn't forgotten once its day is over (they were only on the Calendar). */
+function overdueCard() {
+  const list = overdueReminders(); if (!list.length) return '';
+  const x = list[0];
+  const text = list.length === 1 ? `<b>${esc(x.title)}</b> was on ${fmtDate(x.date)}${x.amount ? ` · ${esc(money(x.amount))}` : ''}.`
+    : `<b>${list.length} reminders</b> are overdue: ${esc(list.slice(0, 3).map((y) => y.title).join(', '))}${list.length > 3 ? ' …' : ''}`;
+  const actions = list.length === 1 ? `<button class="btn small primary" type="button" data-rem-done="${x.id}">Done</button><button class="btn small ghost" type="button" data-rem-open="${x.id}">Open</button>`
+    : '<button class="btn small primary" type="button" id="remSeeAll">See them</button>';
+  return `<div class="alert warn rem-due" role="status">${icon('bell')}<div>${text}</div><div class="alert-actions">${actions}</div></div>`;
 }
 
 /* Home page: what is in each account, under "Total balance". Only with 2 or more accounts (with one, it is the total).
@@ -2407,6 +2421,9 @@ function bindCommon(root) {
   }));
   on('#setBudget', weeklyLimitForm);
   on('#backupNow', saveBackup);
+  on('[data-rem-done]', (el) => reminderDone(state.reminders.find((x) => x.id === el.dataset.remDone)));
+  on('[data-rem-open]', (el) => reminderForm(state.reminders.find((x) => x.id === el.dataset.remOpen)));
+  on('#remSeeAll', () => openCalendar());
   on('#backupLater', snoozeBackup);
   on('#addBudget, #addBudget2', () => budgetForm());
   on('[data-edit-budget]', (el) => budgetForm(state.budgets.find((b) => b.id === el.dataset.editBudget)));
