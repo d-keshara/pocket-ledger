@@ -994,6 +994,38 @@ describe('phone notifications (Android app)', () => {
     assert.deepEqual([...L.planNotifications().map((x) => x.title)], ['🔔 Old reminder'], 'old reminders still remind');
   });
 
+  test('a reminder for today saved after 9:00 reminds 5 minutes later, once', async (t) => {
+    const { w, L, S, doc, close } = makeApp(); t.after(close); // now: Wed 7 Oct 10:00
+    phone(w);
+    on(S, { reminders: true });
+    L.reminderForm();
+    doc.querySelector('#mTitle').value = 'Pay school fees';
+    doc.querySelector('#mDate').value = '2026-10-07';
+    await doc.querySelector('#mSave').onclick();
+    assert.match(doc.body.textContent, /past 9:00, so your phone reminds you in 5 minutes/);
+    let plan = L.planNotifications();
+    assert.deepEqual([...plan.map(when)], ['2026-10-07 10:05']);
+    // Opened again at 10:30: the time has passed, so it isn't planned again
+    assert.equal(L.planNotifications(new Date(2026, 9, 7, 10, 30).getTime()).length, 0);
+    // Fixing a typo later doesn't remind a second time
+    L.reminderForm(S.reminders[0]);
+    doc.querySelector('#mTitle').value = 'Pay school fees!';
+    await doc.querySelector('#mSave').onclick();
+    assert.equal(S.reminders[0].savedAt, new Date(2026, 9, 7, 10, 0).getTime());
+  });
+
+  test('a reminder for a later day still comes at 9:00 that morning', async (t) => {
+    const { w, L, S, doc, close } = makeApp(); t.after(close);
+    phone(w);
+    on(S, { reminders: true });
+    L.reminderForm();
+    doc.querySelector('#mTitle').value = 'Rent';
+    doc.querySelector('#mDate').value = '2026-10-08';
+    await doc.querySelector('#mSave').onclick();
+    assert.doesNotMatch(doc.body.textContent, /past 9:00/);
+    assert.deepEqual([...L.planNotifications().map(when)], ['2026-10-08 09:00']);
+  });
+
   test('with the main switch off, an unticked box keeps the reminder’s own choice', async (t) => {
     const { w, L, S, doc, close } = makeApp(); t.after(close);
     phone(w);

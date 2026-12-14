@@ -1102,9 +1102,13 @@ function reminderForm(saved = {}) {
         // Left unticked while the main switch is off says nothing about this reminder, so its choice is kept.
         const box = $('#mPhone', m)?.checked, mainOn = notifySettings().reminders;
         const phone = box === undefined || (!mainOn && !box) ? r.phone !== false : box;
-        const rec = { title, date, amount, dir, frequency, anchorDay: parseISO(date).getDate(), done: isEdit && date === r.date ? !!r.done : false, phone };
+        // When it was saved: one for today saved after 9:00 reminds 5 minutes later (see planNotifications).
+        // Kept when an edit leaves the date as it was, so fixing a typo doesn't remind a second time.
+        const nowMs = now().getTime(), savedAt = isEdit && date === r.date && r.savedAt ? r.savedAt : nowMs;
+        const rec = { title, date, amount, dir, frequency, anchorDay: parseISO(date).getDate(), done: isEdit && date === r.date ? !!r.done : false, phone, savedAt };
         if (isEdit) Object.assign(state.reminders.find((x) => x.id === r.id), rec); else state.reminders.push({ id: uid(), ...rec });
-        save(); closeModal(); render(); toast('Reminder saved');
+        const late = box && date === t && savedAt === nowMs && nowMs >= notifyAt(t, NOTIFY_MORNING).getTime();
+        save(); closeModal(); render(); toast(late ? 'Reminder saved. It’s past 9:00, so your phone reminds you in 5 minutes.' : 'Reminder saved');
         if (box && !mainOn) await turnOnNotify('reminders');
       };
       const done = $('#mDone', m);
@@ -2524,9 +2528,14 @@ function planNotifications(nowMs = now().getTime()) {
     addSoonest(1000, list);
   }
   if (n.reminders) {
-    // The morning of each reminder, except ones set not to remind on the phone.
+    // The morning of each reminder, except ones set not to remind on the phone. Saved on its own day after 9:00:
+    // 5 minutes after saving instead. A fixed time (not "5 minutes from now"), so opening the app again never repeats it.
     const quiet = new Set(state.reminders.filter((x) => x.phone === false).map((x) => x.id));
-    addSoonest(2000, calEvents(t, last).filter((e) => e.kind === 'remind' && !quiet.has(e.remId)).map((e) => ({ at: notifyAt(e.date, NOTIFY_MORNING),
+    const remindAt = (e) => {
+      const at = notifyAt(e.date, NOTIFY_MORNING), saved = state.reminders.find((x) => x.id === e.remId)?.savedAt;
+      return saved && toISO(new Date(saved)) === e.date && saved + 5 * 60000 > at.getTime() ? new Date(saved + 5 * 60000) : at;
+    };
+    addSoonest(2000, calEvents(t, last).filter((e) => e.kind === 'remind' && !quiet.has(e.remId)).map((e) => ({ at: remindAt(e),
       title: `🔔 ${e.label}`, body: e.amount ? `Today: ${money(Math.abs(e.amount))}${e.amount > 0 ? ' coming in' : ''}` : 'Your reminder for today' })));
   }
   const w = weekInfo(t);
