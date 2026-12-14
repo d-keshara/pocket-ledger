@@ -1057,11 +1057,13 @@ describe('phone notifications (Android app)', () => {
     S.recurring.push({ id: 'r2', type: 'expense', amount: 500, note: 'Paused gym', categoryId: expenseCat('Health').id,
       frequency: 'monthly', nextDate: '2026-10-09', anchorDay: 9, accountId: cash.id, active: false });
     const plan = L.planNotifications();
-    // 10 Oct and 10 Nov; 10 Dec is told on 9 Dec, after the 60 days (to 6 Dec)
-    assert.deepEqual([...plan.map(when)], ['2026-10-09 09:00', '2026-11-09 09:00']);
-    assert.deepEqual([...plan.map((x) => x.id)], [1000, 1001]);
+    // 10 Oct and 10 Nov, the day before and on the day; 10 Dec is told on 9 Dec, after the 60 days (to 6 Dec)
+    assert.deepEqual([...plan.map(when)], ['2026-10-09 09:00', '2026-10-10 09:00', '2026-11-09 09:00', '2026-11-10 09:00']);
+    assert.deepEqual([...plan.map((x) => x.id)], [1000, 1001, 1002, 1003]);
     assert.equal(plan[0].title, 'Due tomorrow 🗓️');
     assert.match(plan[0].body, /^Rent: Rs\s?18,000\.00$/);
+    assert.equal(plan[1].title, 'Paid today 💳', 'automatic: says where the money went');
+    assert.match(plan[1].body, /^Rent: Rs\s?18,000\.00 from Cash$/);
   });
 
   test('a reminder weeks away is planned now, so it comes even if the app is not opened until then', (t) => {
@@ -1432,6 +1434,45 @@ describe('1.5.0 bug fixes', () => {
     assert.match(root.querySelector('.fixed-share').textContent, /26% of your income goes to fixed costs/);
     assert.match(root.querySelector('[data-kind="bill"]').textContent, /Tomorrow/, 'electricity is due tomorrow');
     assert.match(root.querySelector('[data-kind="housing"]').textContent, /In 3 days.*216,000 a year/s);
+  });
+
+  test('"I pay it myself": not logged by itself; Due with Mark paid, where the amount can change', (t) => {
+    const { L, S, doc, cash, expenseCat, close } = makeApp(); t.after(close); // today: 7 Oct
+    S.recurring.push({ id: 'el', type: 'expense', amount: 4000, note: 'Electricity', categoryId: expenseCat('Bills').id, frequency: 'monthly', nextDate: '2026-10-05', anchorDay: 5, accountId: cash.id, active: true, pay: 'manual' });
+    L.postDueRecurring();
+    assert.equal(S.transactions.length, 0, 'nothing logged on its own');
+    L.ui.view = 'recurring'; L.render();
+    const row = doc.querySelector('[data-kind="bill"]');
+    assert.match(row.textContent, /Overdue/);
+    assert.doesNotMatch(row.textContent, /Auto/);
+    row.querySelector('[data-rec-paid="el"]').click();
+    doc.querySelector('#pa').value = '4350';
+    doc.querySelector('#ps').click();
+    assert.equal(S.transactions.length, 1);
+    assert.deepEqual([S.transactions[0].amount, S.transactions[0].date, S.transactions[0].recurringId, S.transactions[0].auto], [4350, '2026-10-07', 'el', undefined]);
+    assert.equal(S.recurring[0].nextDate, '2026-11-05', 'on to next month');
+    assert.equal(S.recurring[0].amount, 4000, 'the usual amount stays');
+    assert.equal(doc.querySelector('[data-rec-paid]'), null, 'no longer due');
+  });
+
+  test('automatic is the default (also for payments saved before the choice) and says where the money went', async (t) => {
+    const { L, S, doc, cash, expenseCat, close } = makeApp(); t.after(close);
+    S.recurring.push({ id: 'nf', type: 'expense', amount: 1490, note: 'Netflix', categoryId: expenseCat('Entertainment').id, frequency: 'monthly', nextDate: '2026-10-07', anchorDay: 7, accountId: cash.id, active: true });
+    L.postDueRecurring();
+    assert.equal(S.transactions.length, 1);
+    assert.equal(S.transactions[0].auto, true);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.match(doc.body.textContent, /Netflix: Rs\s?1,490\.00 taken from Cash/);
+    L.ui.view = 'recurring'; L.render();
+    assert.match(doc.querySelector('[data-kind="subscription"]').textContent, /Auto/);
+    doc.querySelector('[data-rec-edit="nf"]').click();
+    assert.equal(doc.querySelector('#rp').value, 'auto');
+    doc.querySelector('#rp').value = 'manual'; doc.querySelector('#rp').onchange();
+    assert.match(doc.querySelector('#rpHint').textContent, /Mark paid/);
+    doc.querySelector('#rtype [data-v="income"]').click(); // switching type keeps the choice
+    assert.equal(doc.querySelector('#rp').value, 'manual');
+    doc.querySelector('#rs').click();
+    assert.equal(S.recurring[0].pay, 'manual');
   });
 
   test('the Kind chosen in the form is kept over the guess; income has none', (t) => {

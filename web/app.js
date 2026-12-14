@@ -241,10 +241,11 @@ function nextOccurrence(r, iso) {
   return addMonths(iso, 1, r.anchorDay);
 }
 function postDueRecurring() {
-  const t = today(); let n = 0;
+  const t = today(); const posted = [];
   for (const r of state.recurring) {
     let guard = 0;
-    while (r.active && r.nextDate <= t && guard++ < 400) {
+    // "I pay it myself" ones are never logged on their own: they wait for Mark paid (see payForm).
+    while (r.active && !manualPay(r) && r.nextDate <= t && guard++ < 400) {
       // The id comes from the payment and its date, not uid(): two synced devices posting the same rent
       // on the same day then make the same transaction instead of two.
       const id = `${r.id}-${r.nextDate}`;
@@ -252,12 +253,47 @@ function postDueRecurring() {
       // auto: posted by the app and not edited since (editing it builds a new record without this flag).
       if (!state.transactions.some((x) => x.id === id)) {
         state.transactions.push({ id, type: r.type, amount: r.amount, date: r.nextDate, categoryId: r.categoryId, accountId: r.accountId, note: r.note, recurringId: r.id, auto: true });
-        n++;
+        posted.push(r);
       }
       r.nextDate = nextOccurrence(r, r.nextDate);
     }
   }
-  if (n) { save(); setTimeout(() => toast(`Added ${n} scheduled transaction${n > 1 ? 's' : ''}`), 400); }
+  if (!posted.length) return;
+  // One: "Netflix: Rs 1,490.00 taken from Bank account". More: how many.
+  const [r] = posted, where = acc(r.accountId)?.name;
+  const msg = posted.length > 1 ? `${posted.length} automatic payments logged`
+    : `${r.note || catName(r.categoryId)}: ${money(r.amount)} ${r.type === 'income' ? 'added to' : 'taken from'} ${where || 'your account'}`;
+  save(); setTimeout(() => toast(msg), 400);
+}
+/* How it is paid: automatically (the bank or card takes it; the app logs it on the day) or by the person
+   ("I pay it myself": Due on its day until Mark paid, where the amount can differ, e.g. electricity).
+   Saved before 1.9.12 there was no choice and everything was automatic, so missing = automatic. */
+const manualPay = (r) => r.pay === 'manual';
+const recDue = (r) => r.active && manualPay(r) && r.nextDate <= today();
+function payForm(r) {
+  const income = r.type === 'income';
+  openModal({
+    title: `${income ? 'Mark received' : 'Mark paid'}: ${r.note || catName(r.categoryId)}`,
+    body: `<div class="stack"><div class="grid2">
+      <label class="field"><span>Amount (${esc(state.settings.symbol)})</span><input class="input calc" id="pa" type="text" inputmode="decimal" autocomplete="off" value="${r.amount}"></label>
+      <label class="field"><span>${income ? 'Received on' : 'Paid on'}</span><input class="input" id="pd" type="date" value="${today()}"></label></div>
+      <label class="field"><span>Account</span><select class="input" id="pacc">${accOptions(r.accountId)}</select></label>
+      <p class="hint">Due ${esc(fmtDate(r.nextDate, { full: true }))}. Change the amount if it was different this time.</p></div>`,
+    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="ps">Save</button>',
+    onMount: (m) => {
+      $('#ps', m).onclick = () => {
+        const amount = round2(parseFloat($('#pa', m).value));
+        if (!(amount > 0)) return toast('Enter an amount greater than zero');
+        // Same id as an automatic one would get, so two synced devices marking it paid make one transaction.
+        const id = `${r.id}-${r.nextDate}`;
+        if (!state.transactions.some((x) => x.id === id)) {
+          state.transactions.push({ id, type: r.type, amount, date: $('#pd', m).value || today(), categoryId: r.categoryId, accountId: $('#pacc', m).value, note: r.note, recurringId: r.id });
+        }
+        r.nextDate = nextOccurrence(r, r.nextDate);
+        save(); closeModal(); render(); toast(`${income ? 'Received' : 'Paid'}. Next one: ${fmtDate(r.nextDate, { full: true })}`);
+      };
+    },
+  });
 }
 const FREQ = { daily: 'Every day', weekly: 'Every week', biweekly: 'Every 2 weeks', monthly: 'Every month', yearly: 'Every year' };
 
@@ -1362,7 +1398,7 @@ function viewDashboard() {
     <div class="cols">
       <div class="panel"><h2>Budgets <button class="btn small ghost" data-go="budgets">Manage</button></h2>${budgetMeters(4) || empty('target', 'No category budgets', 'Cap the categories that drain you most, like eating out.', `<button class="btn" data-go="budgets">Create a budget</button>`)}</div>
       <div class="panel"><h2>Coming up <button class="btn small ghost" data-go="recurring">Manage</button></h2>
-        ${upcoming.length ? `<div class="tx-list">${upcoming.map((r) => `<div class="tx"><div class="glyph" style="background:${cat(r.categoryId)?.color || '#5f6b66'}">${esc(catName(r.categoryId)[0])}</div><div style="min-width:0"><div class="t1">${esc(r.note || catName(r.categoryId))}</div><div class="t2">${fmtDate(r.nextDate)} · ${FREQ[r.frequency]}</div></div><div class="amt ${r.type === 'income' ? 'pos' : ''}">${moneyHtml(r.type === 'income' ? r.amount : -r.amount, { sign: true })}</div><div></div></div>`).join('')}</div>`
+        ${upcoming.length ? `<div class="tx-list">${upcoming.map((r) => `<div class="tx"><div class="glyph" style="background:${cat(r.categoryId)?.color || '#5f6b66'}">${esc(catName(r.categoryId)[0])}</div><div style="min-width:0"><div class="t1">${esc(r.note || catName(r.categoryId))}</div><div class="t2">${fmtDate(r.nextDate)}${recDue(r) ? ' · <b class="neg">Due</b>' : ''} · ${FREQ[r.frequency]}</div></div><div class="amt ${r.type === 'income' ? 'pos' : ''}">${moneyHtml(r.type === 'income' ? r.amount : -r.amount, { sign: true })}</div><div>${recDue(r) ? `<button class="btn small" type="button" data-rec-paid="${r.id}">${r.type === 'income' ? 'Received' : 'Paid'}</button>` : ''}</div></div>`).join('')}</div>`
         : empty('repeat', 'Nothing scheduled', 'Add salary, rent or subscriptions once and they’ll be logged automatically.', `<button class="btn" data-go="recurring">Schedule a payment</button>`)}</div>
     </div>`;
 }
@@ -1732,11 +1768,14 @@ function viewRecurring() {
     ${incMonth ? `<div class="panel fixed-share"><div class="fixed-share-top"><span><b>${Math.round(share * 100)}%</b> of your income goes to fixed costs</span><span class="muted">${share > .5 ? 'Over half: see what you can cut' : 'The rest is yours to spend and save'}</span></div>
       <div class="goal-bar ${share > .5 ? 'high' : ''}"><i style="width:${(clamp(share, 0, 1) * 100).toFixed(1)}%"></i></div></div>` : ''}`;
   // "Today", "Tomorrow", "In 3 days": a tag on payments due in the next week.
-  const due = (r) => { const d = daysBetween(t, r.nextDate); return d > 7 ? '' : `<span class="tag ${d <= 1 ? 'due-now' : 'due-soon'}">${d <= 1 ? 'Due' : `In ${d} days`}</span>`; };
+  const due = (r) => { const d = daysBetween(t, r.nextDate); return d > 7 ? '' : `<span class="tag ${d <= 1 ? 'due-now' : 'due-soon'}">${d < 0 ? 'Overdue' : d <= 1 ? 'Due' : `In ${d} days`}</span>`; };
+  // "I pay it myself" and due: a Mark paid button by the date (on phones under the name).
+  const paid = (r) => recDue(r) ? `<button class="btn small rec-paid" type="button" data-rec-paid="${r.id}">${r.type === 'income' ? 'Received' : 'Mark paid'}</button>` : '';
+  const how = (r) => manualPay(r) ? '' : '<span class="tag auto-tag" title="Logged by itself on the day">Auto</span>';
   // Under the amount: the same cost a year (monthly ones) or a month (everything else).
   const per = (r) => r.frequency === 'monthly' ? `${money(perYear(r), { short: true })} a year` : `≈ ${money(perYear(r) / 12, { short: true })} a month`;
-  const row = (r) => `<tr style="${r.active ? '' : 'opacity:.5'}"><td><b>${esc(r.note || catName(r.categoryId))}</b><div class="muted" style="font-size:12.5px"><span class="desk-only">${esc(acc(r.accountId)?.name || '')}</span><span class="phone-only">${r.active ? `${fmtDate(r.nextDate)}${due(r)}` : 'Paused'} · ${FREQ[r.frequency]}</span></div></td>
-      <td><i class="dot" style="background:${cat(r.categoryId)?.color}"></i> ${esc(catName(r.categoryId))}</td><td>${FREQ[r.frequency]}</td><td>${r.active ? `${fmtDate(r.nextDate)}${due(r)}` : 'Paused'}</td>
+  const row = (r) => `<tr style="${r.active ? '' : 'opacity:.5'}"><td><b>${esc(r.note || catName(r.categoryId))}</b>${how(r)}<div class="muted" style="font-size:12.5px"><span class="desk-only">${esc(acc(r.accountId)?.name || '')}</span><span class="phone-only">${r.active ? `${fmtDate(r.nextDate)}${due(r)}` : 'Paused'} · ${FREQ[r.frequency]}${paid(r)}</span></div></td>
+      <td><i class="dot" style="background:${cat(r.categoryId)?.color}"></i> ${esc(catName(r.categoryId))}</td><td>${FREQ[r.frequency]}</td><td>${r.active ? `${fmtDate(r.nextDate)}${due(r)}${paid(r)}` : 'Paused'}</td>
       <td class="r amt-cell ${r.type === 'income' ? 'pos' : ''}">${moneyHtml(r.type === 'income' ? r.amount : -r.amount, { sign: true })}<div class="rec-per">${esc(per(r))}</div></td>
       <td class="r" style="white-space:nowrap"><button class="icon-btn" data-rec-toggle="${r.id}" aria-label="${r.active ? 'Pause' : 'Resume'}" data-tip="${r.active ? 'Pause' : 'Resume'}">${icon(r.active ? 'pause' : 'play')}</button><button class="icon-btn" data-rec-edit="${r.id}" aria-label="Edit">${icon('edit')}</button><button class="icon-btn" data-rec-del="${r.id}" aria-label="Delete">${icon('trash')}</button></td></tr>`;
   const groups = Object.entries({ income: 'Income', ...REC_KINDS }).map(([k, label]) => {
@@ -1745,10 +1784,12 @@ function viewRecurring() {
     return `<div class="panel rec-group" data-kind="${k}"><h2>${label}<small>${esc(money(month, { short: true }))} a month</small></h2>
       <table class="table rec-table"><thead><tr><th>Name</th><th>Category</th><th>Repeats</th><th>Next</th><th class="r">Amount</th><th></th></tr></thead><tbody>${items.map(row).join('')}</tbody></table></div>`;
   }).join('');
-  return `<div class="head"><div><h1>Bills & subscriptions</h1><p>Rent, bills, subscriptions and salary: set them once and they’re logged on the day they’re due.</p></div>
+  return `<div class="head"><div><h1>Bills & subscriptions</h1><p>Rent, bills, subscriptions and salary: set them once. Automatic ones are logged on their day; the rest wait for Mark paid.</p></div>
     <div class="actions"><button class="btn primary" id="addRec">${icon('plus')}Add a payment</button></div></div>
     ${list.length ? summary + groups : `<div class="panel">${empty('repeat', 'Nothing added yet', 'Add your rent, bills, subscriptions and salary so you see what they cost and never forget to log them.', `<button class="btn primary" id="addRec2">${icon('plus')}Add a payment</button>`)}</div>`}`;
 }
+const payHint = (pay) => pay === 'manual' ? 'On its day it shows as Due. Tap Mark paid, and change the amount if it was different.'
+  : 'It’s logged and taken from the account by itself on the day. If the first date is today or earlier, that happens as soon as you save.';
 function recForm(saved = {}) {
   const r = { ...saved }; // a copy: switching type must not change the real payment until Save
   let type = r.type || 'expense';
@@ -1759,19 +1800,23 @@ function recForm(saved = {}) {
     <label class="field"><span>Repeats</span><select class="input" id="rf">${Object.entries(FREQ).map(([k, v]) => `<option value="${k}" ${(r.frequency || 'monthly') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     <label class="field"><span>${r.id ? 'Next date' : 'First date'}</span><input class="input" id="rd" type="date" value="${r.nextDate || today()}"></label></div>
     <label class="field"><span>Account</span><select class="input" id="racc">${accOptions(r.accountId)}</select></label>
+    <label class="field"><span>${type === 'income' ? 'How does it come in?' : 'How is it paid?'}</span><select class="input" id="rp">
+      <option value="auto" ${manualPay(r) ? '' : 'selected'}>${type === 'income' ? 'Automatically (paid into my account)' : 'Automatically (bank or card takes it)'}</option>
+      <option value="manual" ${manualPay(r) ? 'selected' : ''}>${type === 'income' ? 'I’ll confirm when it comes' : 'I pay it myself'}</option></select></label>
     ${type === 'expense' ? `<label class="field"><span>Kind</span><select class="input" id="rk">${Object.entries(REC_KINDS).map(([k, v]) => `<option value="${k}" ${recKind({ ...r, type }) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>` : ''}
-    <p class="hint">If the first date is today or earlier, it’s logged as soon as you save.</p></div>`;
+    <p class="hint" id="rpHint">${payHint(r.pay)}</p></div>`;
   openModal({
     title: r.id ? 'Edit payment' : 'Add a payment', body: body(),
     foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="rs">Save</button>',
     onMount: (m) => {
-      const bindType = () => $$('#rtype button', m).forEach((b) => b.onclick = () => { type = b.dataset.v; const keep = { note: $('#rn', m).value, amount: $('#ra', m).value, kind: $('#rk', m)?.value || r.kind }; Object.assign(r, keep); $('.modal-body', m).innerHTML = body(); bindType(); });
-      bindType();
+      const bindType = () => $$('#rtype button', m).forEach((b) => b.onclick = () => { type = b.dataset.v; const keep = { note: $('#rn', m).value, amount: $('#ra', m).value, kind: $('#rk', m)?.value || r.kind, pay: $('#rp', m).value }; Object.assign(r, keep); $('.modal-body', m).innerHTML = body(); bindType(); bindPay(); });
+      const bindPay = () => { $('#rp', m).onchange = () => { $('#rpHint', m).textContent = payHint($('#rp', m).value); }; };
+      bindType(); bindPay();
       $('#rs', m).onclick = () => {
         const amount = round2(parseFloat($('#ra', m).value));
         if (!(amount > 0)) return toast('Enter an amount greater than zero');
         const nextDate = $('#rd', m).value || today();
-        const rec = { type, amount, note: $('#rn', m).value.trim(), categoryId: $('#rc', m).value, frequency: $('#rf', m).value, ...(type === 'expense' && { kind: $('#rk', m).value }), nextDate, anchorDay: r.id && nextDate === r.nextDate && r.anchorDay ? r.anchorDay : parseISO(nextDate).getDate(), accountId: $('#racc', m).value };
+        const rec = { type, amount, note: $('#rn', m).value.trim(), categoryId: $('#rc', m).value, frequency: $('#rf', m).value, pay: $('#rp', m).value, ...(type === 'expense' && { kind: $('#rk', m).value }), nextDate, anchorDay: r.id && nextDate === r.nextDate && r.anchorDay ? r.anchorDay : parseISO(nextDate).getDate(), accountId: $('#racc', m).value };
         if (r.id) { const x = state.recurring.find((y) => y.id === r.id); if (type === 'income') delete x.kind; Object.assign(x, rec); } else state.recurring.push({ id: uid(), active: true, ...rec });
         postDueRecurring(); save(); closeModal(); render(); toast('Payment saved');
       };
@@ -2481,6 +2526,7 @@ function bindCommon(root) {
   on('[data-goal-del]', (el) => { const g = state.goals.find((x) => x.id === el.dataset.goalDel); confirmBox('Delete goal?', `“${esc(g.name)}” and its progress will be removed. Account transactions you made for it stay in your history.`, 'Delete goal', () => { state.goals = state.goals.filter((x) => x !== g); save(); render(); }); });
   on('#addRec, #addRec2', () => recForm());
   on('[data-rec-edit]', (el) => recForm(state.recurring.find((r) => r.id === el.dataset.recEdit)));
+  on('[data-rec-paid]', (el) => payForm(state.recurring.find((r) => r.id === el.dataset.recPaid)));
   on('[data-rec-toggle]', (el) => { const r = state.recurring.find((x) => x.id === el.dataset.recToggle); r.active = !r.active; if (r.active && r.nextDate < today()) r.nextDate = today(); postDueRecurring(); save(); render(); toast(r.active ? 'Resumed' : 'Paused'); });
   on('[data-rec-del]', (el) => confirmBox('Delete scheduled payment?', 'Future payments stop. Ones already logged stay in your history.', 'Delete', () => { state.recurring = state.recurring.filter((r) => r.id !== el.dataset.recDel); save(); render(); }));
   on('#addAcc', () => accForm());
@@ -2576,11 +2622,16 @@ function planNotifications(nowMs = now().getTime()) {
     }
   }
   if (n.bills) {
-    // The morning before each payment: one due on day 61 is told on day 60.
+    // The morning before each payment (one due on day 61 is told on day 60), and the morning of it.
     const list = [];
     for (const r of state.recurring.filter((x) => x.active)) {
       for (let due = r.nextDate, guard = 0; due && due <= addDays(last, 1) && guard < 400; due = nextOccurrence(r, due), guard++) {
-        list.push({ at: notifyAt(addDays(due, -1), NOTIFY_MORNING), title: r.type === 'income' ? 'Coming in tomorrow 💰' : 'Due tomorrow 🗓️', body: `${r.note || catName(r.categoryId)}: ${money(r.amount)}` });
+        const what = `${r.note || catName(r.categoryId)}: ${money(r.amount)}`, where = acc(r.accountId)?.name || 'your account';
+        list.push({ at: notifyAt(addDays(due, -1), NOTIFY_MORNING), title: r.type === 'income' ? 'Coming in tomorrow 💰' : 'Due tomorrow 🗓️', body: what });
+        // And on the day: automatic ones say where the money went; "I pay it myself" ones ask to mark it.
+        list.push({ at: notifyAt(due, NOTIFY_MORNING), ...(manualPay(r)
+          ? { title: r.type === 'income' ? 'Due in today 💰' : 'Due today 🗓️', body: `${what}. Mark it ${r.type === 'income' ? 'received' : 'paid'} in Pocket Ledger.` }
+          : r.type === 'income' ? { title: 'Coming in today 💰', body: `${what} to ${where}` } : { title: 'Paid today 💳', body: `${what} from ${where}` }) });
       }
     }
     addSoonest(1000, list);
@@ -2669,7 +2720,7 @@ function notifyPanel() {
   return `<section class="set-group"><h2 class="set-title">Notifications</h2><div class="set-card">
     ${row('daily', 'Daily reminder', 'A nudge to add the day’s spending. Skipped on days you already added something.',
       `<input class="input notify-time" type="time" id="notifyTime" value="${esc(n.dailyTime)}" aria-label="Reminder time" ${n.daily ? '' : 'disabled'}>`)}
-    ${row('bills', 'Payment due tomorrow', 'The day before a scheduled payment or income, at 9:00.')}
+    ${row('bills', 'Bills and income', 'At 9:00 the day before a payment or income, and on the day itself.')}
     ${row('limit', 'Weekly limit warning', 'Once a week, the morning after you pass 80% of your weekly limit.')}
     ${row('summary', 'Weekly summary', 'On the last evening of your week: what you spent and how it went.')}
     ${row('reminders', 'Your reminders', 'At 9:00 on the day of each reminder you add on the Calendar. You can turn it off for one reminder in that reminder.')}
