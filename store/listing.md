@@ -67,7 +67,13 @@ Made by `node tools/store-screenshots.mjs` (sample data, 1080 x 2160).
 - Web version: https://d-keshara.github.io/pocket-ledger/
 - Delete account (Play Console > App content > Data safety > "Delete account URL"): https://d-keshara.github.io/pocket-ledger/account.html?mode=deleteAccount
 
-## What's new in 1.9.11 (release notes, max 500; 1.9.10's bundle was built before the last fixes, so this is the full fix)
+## What's new in 1.9.12 (release notes, max 500)
+New: Bills & subscriptions. See what rent, bills and subscriptions cost a month and a year, and what's left after them.
+New: choose how each is paid: automatically, or "I pay it myself" with a Mark paid button (change the amount for bills like electricity).
+Better: reminders and bill alerts still come when you don't open the app for weeks.
+Better: overdue reminders show on Home, and you can turn phone alerts off for just one reminder.
+
+## What's new in 1.9.11, kept for reference (release notes, max 500; 1.9.10's bundle was built before the last fixes, so this is the full fix)
 Fixed: the app no longer opens phone settings when it starts. Sorry about that!
 Fixed: safer sync between your devices.
 Better: notifications start off. Turn on the ones you want in Settings; the app asks your permission then.
