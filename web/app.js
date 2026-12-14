@@ -1067,9 +1067,14 @@ function bindCalendar(root) {
 const remAmount = (x) => (x.amount ? (x.dir === 'in' ? x.amount : -x.amount) : 0);
 /* Reminders whose day has passed without being marked done, oldest first. */
 const overdueReminders = () => state.reminders.filter((x) => !x.done && x.date < today()).sort((a, b) => a.date.localeCompare(b.date));
-/* Done (from its form or from Home): a repeating one moves on to its next date, a one-off is finished. */
+/* Done (from its form or from Home): a repeating one moves on to its next date, a one-off is finished.
+   Weeks overdue, it skips the dates already gone, to the next one from today (one done tap, not one per missed date). */
 function reminderDone(x) {
-  if (x.frequency) { x.date = nextOccurrence(x, x.date); toast(`Done. Next one: ${fmtDate(x.date, { full: true })}`); }
+  if (x.frequency) {
+    const t = today(); let guard = 0;
+    do x.date = nextOccurrence(x, x.date); while (x.date < t && guard++ < 1000);
+    toast(`Done. Next one: ${fmtDate(x.date, { full: true })}`);
+  }
   else { x.done = true; toast('Reminder done'); }
   save(); render();
 }
@@ -2884,7 +2889,7 @@ if (window.__LEDGER_TEST__) {
   window.__ledger = {
     get state() { return state; }, set state(v) { state = v; }, ui,
     defaultState, migrate, mergeStates, restoreBox, mergeSummary, render, money, esc, addDays, addMonths, daysBetween, weekStartOf, toISO, parseISO,
-    weekInfo, accountBalance, totalBalance, postDueRecurring, nextOccurrence, budgetStatus, filteredTx,
+    weekInfo, accountBalance, totalBalance, postDueRecurring, reminderDone, overdueReminders, nextOccurrence, budgetStatus, filteredTx,
     periodRange, categoryRows, deleteTx, goalEffect, txForm, niceMax, plural, showUpdateBanner, checkPlayUpdate, versionFromCode, drawBarChart, fabOnScroll, planNotifications, scheduleNotifications, notifyPanel,
     calcEval, toolMath, calcPad, settleCalc,
     cloudPanel, accountForm, confirmMerge, syncLine, onCloudChange, renderSoon, backupDue, saveBackup, snoozeBackup, reviewDue, askForReview, openPlayPage, turnOnNotify, FEATURES, afterWelcome, setStyle, weekDots, reportSentence, donutChart, phoneBar, catIcon, viewHomeAes, greetingHtml, styleChooser, feedbackForm, feedbackMail, FEEDBACK_EMAIL, viewCalendar, openCalendar, calEvents, calDayMarks, calAmt, forecast, firstShortDay, nextPayday, dailySpend, reminderForm, remAmount, lastBackupText, hideTip, TIP_TOUCH_MS, hideSplash, SPLASH_MIN_MS,

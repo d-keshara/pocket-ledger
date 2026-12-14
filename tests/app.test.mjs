@@ -2316,6 +2316,19 @@ describe('reminders', () => {
     assert.equal(S.reminders[0].done, false);
   });
 
+  test('Done on a repeating reminder weeks overdue skips the missed dates in one tap', (t) => {
+    const { L, S, close } = makeApp(); t.after(close); // today: Wed 7 Oct
+    const late = rem(S, { title: 'Bins', date: '2026-09-17', frequency: 'weekly', anchorDay: 17 }); // Thursdays
+    L.reminderDone(late);
+    assert.equal(late.date, '2026-10-08', 'the next Thursday from today, not 24 Sep');
+    const onToday = rem(S, { title: 'Class', date: '2026-09-23', frequency: 'weekly', anchorDay: 23 }); // Wednesdays
+    L.reminderDone(onToday);
+    assert.equal(onToday.date, '2026-10-07', 'today’s one is still to do');
+    L.reminderDone(onToday);
+    assert.equal(onToday.date, '2026-10-14', 'done today: next week');
+    assert.deepEqual([...L.overdueReminders()], []);
+  });
+
   test('new data and old backups both have a reminders list', (t) => {
     const { L, S, close } = makeApp(); t.after(close);
     assert.deepEqual([...S.reminders], []);
