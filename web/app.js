@@ -1176,7 +1176,7 @@ const phoneBar = () => (aesthetic() ? PHONE_BAR_AES : PHONE_BAR);
 const AES_LABELS = { dashboard: 'Home', reports: 'Spending', goals: 'Goals' };
 const NAV = [
   ['dashboard', 'This week', 'home'], ['transactions', 'Transactions', 'list'], ['calendar', 'Calendar', 'calendar'], ['budgets', 'Budgets', 'target'],
-  ['goals', 'Savings goals', 'flag'], ['recurring', 'Scheduled', 'repeat'], ['reports', 'Reports', 'chart'],
+  ['goals', 'Savings goals', 'flag'], ['recurring', 'Bills & subscriptions', 'repeat'], ['reports', 'Reports', 'chart'],
   ['accounts', 'Accounts', 'wallet'], ['tools', 'Calculator', 'calc'], ['settings', 'Settings', 'gear'],
 ];
 
@@ -1701,18 +1701,53 @@ function goalMoney(g, dir) {
 }
 
 /* ---------- recurring ---------- */
+/* Bills & subscriptions: grouped by kind, with what they cost a month and a year. Old payments have no kind
+   saved, so it is guessed from the name and category; saving one in the form keeps the choice. */
+const REC_KINDS = { housing: 'Rent & housing', bill: 'Bills & utilities', loan: 'Loans & leases', subscription: 'Subscriptions', other: 'Other fixed costs' };
+const PER_YEAR = { daily: 365, weekly: 52, biweekly: 26, monthly: 12, yearly: 1 };
+const perYear = (r) => r.amount * PER_YEAR[r.frequency];
+function recKind(r) {
+  if (r.type === 'income') return 'income';
+  if (REC_KINDS[r.kind]) return r.kind;
+  const s = `${r.note || ''} ${catName(r.categoryId)}`;
+  if (/loan|lease|instal|emi\b/i.test(s)) return 'loan';
+  if (/netflix|spotify|youtube|prime|disney|icloud|google one|chatgpt|canva|adobe|gym|subscri|stream|member/i.test(s)) return 'subscription';
+  if (/rent|hous|home|board|annex|apartment/i.test(s)) return 'housing';
+  if (/bill|utilit|electric|water|phone|internet|mobile|wi-?fi|gas|insurance/i.test(s)) return 'bill';
+  return 'other';
+}
 function viewRecurring() {
+  const t = today();
   const list = [...state.recurring].sort((a, b) => a.nextDate.localeCompare(b.nextDate));
-  const monthlyCost = sum(list.filter((r) => r.active && r.type === 'expense'), (r) => r.amount * ({ daily: 30.4, weekly: 4.35, biweekly: 2.17, monthly: 1, yearly: 1 / 12 }[r.frequency]));
-  return `<div class="head"><div><h1>Scheduled payments</h1><p>Salary, rent, subscriptions: set them once and they’re logged on the day they’re due.</p></div>
-    <div class="actions"><button class="btn primary" id="addRec">${icon('plus')}Schedule a payment</button></div></div>
-    <div class="panel">${list.length ? `<p class="hint" style="margin:0 0 6px">Scheduled expenses cost about <b class="head-total">${moneyHtml(monthlyCost)}</b> a month.</p>
-    <table class="table rec-table"><thead><tr><th>Name</th><th>Category</th><th>Repeats</th><th>Next</th><th class="r">Amount</th><th></th></tr></thead><tbody>
-    ${list.map((r) => `<tr style="${r.active ? '' : 'opacity:.5'}"><td><b>${esc(r.note || catName(r.categoryId))}</b><div class="muted" style="font-size:12.5px">${esc(acc(r.accountId)?.name || '')}<span class="phone-only"> · ${FREQ[r.frequency]}</span></div></td>
-      <td><i class="dot" style="background:${cat(r.categoryId)?.color}"></i> ${esc(catName(r.categoryId))}</td><td>${FREQ[r.frequency]}</td><td>${r.active ? fmtDate(r.nextDate) : 'Paused'}</td>
-      <td class="r amt-cell ${r.type === 'income' ? 'pos' : ''}">${moneyHtml(r.type === 'income' ? r.amount : -r.amount, { sign: true })}</td>
-      <td class="r" style="white-space:nowrap"><button class="icon-btn" data-rec-toggle="${r.id}" aria-label="${r.active ? 'Pause' : 'Resume'}" data-tip="${r.active ? 'Pause' : 'Resume'}">${icon(r.active ? 'pause' : 'play')}</button><button class="icon-btn" data-rec-edit="${r.id}" aria-label="Edit">${icon('edit')}</button><button class="icon-btn" data-rec-del="${r.id}" aria-label="Delete">${icon('trash')}</button></td></tr>`).join('')}
-    </tbody></table>` : empty('repeat', 'Nothing scheduled', 'Add your salary and regular bills so you never forget to log them.', `<button class="btn primary" id="addRec2">${icon('plus')}Schedule a payment</button>`)}</div>`;
+  const live = list.filter((r) => r.active);
+  const costYear = sum(live.filter((r) => r.type === 'expense'), perYear), incYear = sum(live.filter((r) => r.type === 'income'), perYear);
+  const costMonth = costYear / 12, incMonth = incYear / 12, share = incMonth ? costMonth / incMonth : 0;
+  const tile = (k, v, d, cls = '') => `<div class="stat"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="d">${d}</div></div>`;
+  const summary = `<div class="fixed-sum">
+      ${tile('Fixed costs a month', moneyHtml(costMonth), plural(live.filter((r) => r.type === 'expense').length, 'payment'))}
+      ${tile('In a year', moneyHtml(costYear), 'Yearly fees counted in full')}
+      ${incMonth ? tile('Left after fixed costs', moneyHtml(incMonth - costMonth), `a month, from ${esc(money(incMonth, { short: true }))} scheduled income`, incMonth < costMonth ? 'neg' : 'pos')
+        : tile('Left after fixed costs', '—', 'Add your salary here to see this')}
+    </div>
+    ${incMonth ? `<div class="panel fixed-share"><div class="fixed-share-top"><span><b>${Math.round(share * 100)}%</b> of your income goes to fixed costs</span><span class="muted">${share > .5 ? 'Over half: see what you can cut' : 'The rest is yours to spend and save'}</span></div>
+      <div class="goal-bar ${share > .5 ? 'high' : ''}"><i style="width:${(clamp(share, 0, 1) * 100).toFixed(1)}%"></i></div></div>` : ''}`;
+  // "Today", "Tomorrow", "In 3 days": a tag on payments due in the next week.
+  const due = (r) => { const d = daysBetween(t, r.nextDate); return d > 7 ? '' : `<span class="tag ${d <= 1 ? 'due-now' : 'due-soon'}">${d <= 1 ? 'Due' : `In ${d} days`}</span>`; };
+  // Under the amount: the same cost a year (monthly ones) or a month (everything else).
+  const per = (r) => r.frequency === 'monthly' ? `${money(perYear(r), { short: true })} a year` : `≈ ${money(perYear(r) / 12, { short: true })} a month`;
+  const row = (r) => `<tr style="${r.active ? '' : 'opacity:.5'}"><td><b>${esc(r.note || catName(r.categoryId))}</b><div class="muted" style="font-size:12.5px"><span class="desk-only">${esc(acc(r.accountId)?.name || '')}</span><span class="phone-only">${r.active ? `${fmtDate(r.nextDate)}${due(r)}` : 'Paused'} · ${FREQ[r.frequency]}</span></div></td>
+      <td><i class="dot" style="background:${cat(r.categoryId)?.color}"></i> ${esc(catName(r.categoryId))}</td><td>${FREQ[r.frequency]}</td><td>${r.active ? `${fmtDate(r.nextDate)}${due(r)}` : 'Paused'}</td>
+      <td class="r amt-cell ${r.type === 'income' ? 'pos' : ''}">${moneyHtml(r.type === 'income' ? r.amount : -r.amount, { sign: true })}<div class="rec-per">${esc(per(r))}</div></td>
+      <td class="r" style="white-space:nowrap"><button class="icon-btn" data-rec-toggle="${r.id}" aria-label="${r.active ? 'Pause' : 'Resume'}" data-tip="${r.active ? 'Pause' : 'Resume'}">${icon(r.active ? 'pause' : 'play')}</button><button class="icon-btn" data-rec-edit="${r.id}" aria-label="Edit">${icon('edit')}</button><button class="icon-btn" data-rec-del="${r.id}" aria-label="Delete">${icon('trash')}</button></td></tr>`;
+  const groups = Object.entries({ income: 'Income', ...REC_KINDS }).map(([k, label]) => {
+    const items = list.filter((r) => recKind(r) === k); if (!items.length) return '';
+    const month = sum(items.filter((r) => r.active), perYear) / 12;
+    return `<div class="panel rec-group" data-kind="${k}"><h2>${label}<small>${esc(money(month, { short: true }))} a month</small></h2>
+      <table class="table rec-table"><thead><tr><th>Name</th><th>Category</th><th>Repeats</th><th>Next</th><th class="r">Amount</th><th></th></tr></thead><tbody>${items.map(row).join('')}</tbody></table></div>`;
+  }).join('');
+  return `<div class="head"><div><h1>Bills & subscriptions</h1><p>Rent, bills, subscriptions and salary: set them once and they’re logged on the day they’re due.</p></div>
+    <div class="actions"><button class="btn primary" id="addRec">${icon('plus')}Add a payment</button></div></div>
+    ${list.length ? summary + groups : `<div class="panel">${empty('repeat', 'Nothing added yet', 'Add your rent, bills, subscriptions and salary so you see what they cost and never forget to log them.', `<button class="btn primary" id="addRec2">${icon('plus')}Add a payment</button>`)}</div>`}`;
 }
 function recForm(saved = {}) {
   const r = { ...saved }; // a copy: switching type must not change the real payment until Save
@@ -1724,20 +1759,21 @@ function recForm(saved = {}) {
     <label class="field"><span>Repeats</span><select class="input" id="rf">${Object.entries(FREQ).map(([k, v]) => `<option value="${k}" ${(r.frequency || 'monthly') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     <label class="field"><span>${r.id ? 'Next date' : 'First date'}</span><input class="input" id="rd" type="date" value="${r.nextDate || today()}"></label></div>
     <label class="field"><span>Account</span><select class="input" id="racc">${accOptions(r.accountId)}</select></label>
+    ${type === 'expense' ? `<label class="field"><span>Kind</span><select class="input" id="rk">${Object.entries(REC_KINDS).map(([k, v]) => `<option value="${k}" ${recKind({ ...r, type }) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>` : ''}
     <p class="hint">If the first date is today or earlier, it’s logged as soon as you save.</p></div>`;
   openModal({
-    title: r.id ? 'Edit scheduled payment' : 'Schedule a payment', body: body(),
+    title: r.id ? 'Edit payment' : 'Add a payment', body: body(),
     foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="rs">Save</button>',
     onMount: (m) => {
-      const bindType = () => $$('#rtype button', m).forEach((b) => b.onclick = () => { type = b.dataset.v; const keep = { note: $('#rn', m).value, amount: $('#ra', m).value }; Object.assign(r, keep); $('.modal-body', m).innerHTML = body(); bindType(); });
+      const bindType = () => $$('#rtype button', m).forEach((b) => b.onclick = () => { type = b.dataset.v; const keep = { note: $('#rn', m).value, amount: $('#ra', m).value, kind: $('#rk', m)?.value || r.kind }; Object.assign(r, keep); $('.modal-body', m).innerHTML = body(); bindType(); });
       bindType();
       $('#rs', m).onclick = () => {
         const amount = round2(parseFloat($('#ra', m).value));
         if (!(amount > 0)) return toast('Enter an amount greater than zero');
         const nextDate = $('#rd', m).value || today();
-        const rec = { type, amount, note: $('#rn', m).value.trim(), categoryId: $('#rc', m).value, frequency: $('#rf', m).value, nextDate, anchorDay: r.id && nextDate === r.nextDate && r.anchorDay ? r.anchorDay : parseISO(nextDate).getDate(), accountId: $('#racc', m).value };
-        if (r.id) Object.assign(state.recurring.find((x) => x.id === r.id), rec); else state.recurring.push({ id: uid(), active: true, ...rec });
-        postDueRecurring(); save(); closeModal(); render(); toast('Scheduled payment saved');
+        const rec = { type, amount, note: $('#rn', m).value.trim(), categoryId: $('#rc', m).value, frequency: $('#rf', m).value, ...(type === 'expense' && { kind: $('#rk', m).value }), nextDate, anchorDay: r.id && nextDate === r.nextDate && r.anchorDay ? r.anchorDay : parseISO(nextDate).getDate(), accountId: $('#racc', m).value };
+        if (r.id) { const x = state.recurring.find((y) => y.id === r.id); if (type === 'income') delete x.kind; Object.assign(x, rec); } else state.recurring.push({ id: uid(), active: true, ...rec });
+        postDueRecurring(); save(); closeModal(); render(); toast('Payment saved');
       };
     },
   });

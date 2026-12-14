@@ -1412,6 +1412,46 @@ describe('1.5.0 bug fixes', () => {
     assert.equal(S.recurring[0].type, 'expense');
   });
 
+  test('Bills & subscriptions: grouped by kind, with the cost a month, a year and what is left', (t) => {
+    const { L, S, doc, cash, expenseCat, incomeCat, close } = makeApp(); t.after(close); // today: 7 Oct
+    const r = (id, type, amount, note, catId, frequency, nextDate) => S.recurring.push({ id, type, amount, note, categoryId: catId, frequency, nextDate, anchorDay: +nextDate.slice(8), accountId: cash.id, active: true });
+    r('a', 'expense', 18000, 'Rent', expenseCat('Rent').id, 'monthly', '2026-10-10');
+    r('b', 'expense', 1500, 'Netflix', expenseCat('Entertainment').id, 'monthly', '2026-10-25');
+    r('c', 'expense', 4000, 'Electricity', expenseCat('Bills').id, 'monthly', '2026-10-08');
+    r('d', 'expense', 24000, 'Car insurance', expenseCat('Other').id, 'yearly', '2027-03-01');
+    r('e', 'income', 100000, 'Salary', incomeCat('Salary').id, 'monthly', '2026-10-28');
+    L.ui.view = 'recurring'; L.render();
+    const root = doc.querySelector('#root');
+    assert.match(root.querySelector('h1').textContent, /Bills & subscriptions/);
+    const kinds = [...root.querySelectorAll('.rec-group')].map((g) => g.dataset.kind);
+    assert.deepEqual(kinds, ['income', 'housing', 'bill', 'subscription']);
+    const tiles = [...root.querySelectorAll('.fixed-sum .stat')].map((x) => x.textContent.replace(/\s+/g, ' '));
+    assert.match(tiles[0], /Fixed costs a month.*25,500/);   // 18,000 + 1,500 + 4,000 + 24,000 / 12
+    assert.match(tiles[1], /In a year.*306,000/);
+    assert.match(tiles[2], /Left after fixed costs.*74,500/);
+    assert.match(root.querySelector('.fixed-share').textContent, /26% of your income goes to fixed costs/);
+    assert.match(root.querySelector('[data-kind="bill"]').textContent, /Tomorrow/, 'electricity is due tomorrow');
+    assert.match(root.querySelector('[data-kind="housing"]').textContent, /In 3 days.*216,000 a year/s);
+  });
+
+  test('the Kind chosen in the form is kept over the guess; income has none', (t) => {
+    const { L, S, doc, cash, expenseCat, close } = makeApp(); t.after(close);
+    S.recurring.push({ id: 'g', type: 'expense', amount: 3000, note: 'Gym', categoryId: expenseCat('Health').id, frequency: 'monthly', nextDate: '2026-10-20', anchorDay: 20, accountId: cash.id, active: true });
+    L.ui.view = 'recurring'; L.render();
+    assert.ok(doc.querySelector('[data-kind="subscription"]'), 'guessed from the name');
+    doc.querySelector('[data-rec-edit="g"]').click();
+    assert.equal(doc.querySelector('#rk').value, 'subscription');
+    doc.querySelector('#rk').value = 'other';
+    doc.querySelector('#rs').click();
+    assert.equal(S.recurring[0].kind, 'other');
+    assert.ok(doc.querySelector('[data-kind="other"]'));
+    doc.querySelector('[data-rec-edit="g"]').click();
+    doc.querySelector('#rtype [data-v="income"]').click();
+    assert.equal(doc.querySelector('#rk'), null, 'no Kind for income');
+    doc.querySelector('#rs').click();
+    assert.equal('kind' in S.recurring[0], false);
+  });
+
   test('saving a scheduled payment without changing its date keeps the 31st', (t) => {
     const { L, S, doc, cash, expenseCat, close } = makeApp(); t.after(close);
     S.recurring.push({ id: 'r1', type: 'expense', amount: 900, note: 'Rent', categoryId: expenseCat('Rent').id, frequency: 'monthly', nextDate: '2026-11-30', anchorDay: 31, accountId: cash.id, active: true });
