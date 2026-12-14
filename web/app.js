@@ -2478,7 +2478,7 @@ function bindSettings(root) {
 
 /* ================= phone notifications (Android app) ================= */
 /* The phone itself shows these at the planned time, even with the app closed: no server, nothing leaves the phone.
-   Every time the app saves (or opens), the next 7 days are planned again from the latest data, so the
+   Every time the app saves (or opens), they are planned again from the latest data, so the
    messages stay true: add something today and tonight's reminder is dropped. */
 const NOTIFY_DAILY = [
   ['Quick check-in 👋', 'Added today’s spending?'],
@@ -2487,14 +2487,23 @@ const NOTIFY_DAILY = [
   ['10-second habit', 'Add today’s spending to stay on track.'],
 ];
 const NOTIFY_MORNING = '09:00', NOTIFY_SUMMARY = '19:00';
+/* Payments and reminders are planned 60 days ahead, so they still come when the app isn't opened for weeks.
+   At most 150 of each (the soonest): Android allows an app about 500 planned at once. */
+const NOTIFY_AHEAD_DAYS = 60, NOTIFY_MAX_EACH = 150;
 const notifySettings = () => ({ ...defaultState().settings.notify, ...state.settings.notify });
 /* A Date for a day ("2026-11-05") at a time ("20:00"), in the phone's own time zone. */
 function notifyAt(iso, hhmm) { const d = parseISO(iso); const [h, m] = hhmm.split(':').map(Number); d.setHours(h, m, 0, 0); return d; }
-/* What to show and when, for the next 7 days. Pure: reads the data, changes nothing, so the tests can check it.
-   Ids: 1xx daily reminder, 2xx payments, 300 weekly limit, 400 weekly summary, 5xx the person's own reminders. */
+/* What to show and when. Pure: reads the data, changes nothing, so the tests can check it.
+   Ids: 1xx daily reminder (7 days), 300 weekly limit, 400 weekly summary, and for the next 60 days
+   1000+ payments, 2000+ the person's own reminders. (Older versions used 2xx and 5xx; a re-plan cancels those.) */
 function planNotifications(nowMs = now().getTime()) {
   const n = notifySettings(), t = today(), out = [];
-  const add = (id, at, title, body) => { if (at.getTime() > nowMs + 60000) out.push({ id, at, title, body }); };
+  const future = (at) => at.getTime() > nowMs + 60000;
+  const add = (id, at, title, body) => { if (future(at)) out.push({ id, at, title, body }); };
+  // Many of one kind: only the soonest NOTIFY_MAX_EACH, numbered from `base` in time order.
+  const addSoonest = (base, list) => list.filter((x) => future(x.at)).sort((a, b) => a.at - b.at).slice(0, NOTIFY_MAX_EACH)
+    .forEach((x, k) => add(base + k, x.at, x.title, x.body));
+  const last = addDays(t, NOTIFY_AHEAD_DAYS);
   if (n.daily) {
     const loggedToday = state.transactions.some((x) => x.date === t);
     for (let i = loggedToday ? 1 : 0; i < 7; i++) {
@@ -2503,19 +2512,19 @@ function planNotifications(nowMs = now().getTime()) {
     }
   }
   if (n.bills) {
-    let k = 0;
+    // The morning before each payment: one due on day 61 is told on day 60.
+    const list = [];
     for (const r of state.recurring.filter((x) => x.active)) {
-      for (let due = r.nextDate, guard = 0; due && due <= addDays(t, 8) && guard < 10; due = nextOccurrence(r, due), guard++) {
-        const what = r.note || catName(r.categoryId), amt = money(r.amount);
-        add(200 + k++, notifyAt(addDays(due, -1), NOTIFY_MORNING), r.type === 'income' ? 'Coming in tomorrow 💰' : 'Due tomorrow 🗓️', `${what}: ${amt}`);
+      for (let due = r.nextDate, guard = 0; due && due <= addDays(last, 1) && guard < 400; due = nextOccurrence(r, due), guard++) {
+        list.push({ at: notifyAt(addDays(due, -1), NOTIFY_MORNING), title: r.type === 'income' ? 'Coming in tomorrow 💰' : 'Due tomorrow 🗓️', body: `${r.note || catName(r.categoryId)}: ${money(r.amount)}` });
       }
     }
+    addSoonest(1000, list);
   }
   if (n.reminders) {
-    // The morning of each reminder in the next week (500 + a number).
-    calEvents(t, addDays(t, 7)).filter((e) => e.kind === 'remind').forEach((e, k) => {
-      add(500 + k, notifyAt(e.date, NOTIFY_MORNING), `🔔 ${e.label}`, e.amount ? `Today: ${money(Math.abs(e.amount))}${e.amount > 0 ? ' coming in' : ''}` : 'Your reminder for today');
-    });
+    // The morning of each reminder.
+    addSoonest(2000, calEvents(t, last).filter((e) => e.kind === 'remind').map((e) => ({ at: notifyAt(e.date, NOTIFY_MORNING),
+      title: `🔔 ${e.label}`, body: e.amount ? `Today: ${money(Math.abs(e.amount))}${e.amount > 0 ? ' coming in' : ''}` : 'Your reminder for today' })));
   }
   const w = weekInfo(t);
   if (n.limit && w.B && w.spent >= w.B * 0.8) {

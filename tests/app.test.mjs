@@ -990,7 +990,7 @@ describe('phone notifications (Android app)', () => {
     assert.equal(when(plan[0]), '2026-10-08 21:30');
   });
 
-  test('payment due tomorrow: the morning before each scheduled payment in the next week', (t) => {
+  test('payment due tomorrow: the morning before each scheduled payment in the next 60 days', (t) => {
     const { L, S, cash, expenseCat, close } = makeApp(); t.after(close);
     on(S, { bills: true });
     S.recurring.push({ id: 'r1', type: 'expense', amount: 18000, note: 'Rent', categoryId: expenseCat('Rent').id,
@@ -998,10 +998,39 @@ describe('phone notifications (Android app)', () => {
     S.recurring.push({ id: 'r2', type: 'expense', amount: 500, note: 'Paused gym', categoryId: expenseCat('Health').id,
       frequency: 'monthly', nextDate: '2026-10-09', anchorDay: 9, accountId: cash.id, active: false });
     const plan = L.planNotifications();
-    assert.equal(plan.length, 1);
-    assert.equal(when(plan[0]), '2026-10-09 09:00');
+    // 10 Oct and 10 Nov; 10 Dec is told on 9 Dec, after the 60 days (to 6 Dec)
+    assert.deepEqual([...plan.map(when)], ['2026-10-09 09:00', '2026-11-09 09:00']);
+    assert.deepEqual([...plan.map((x) => x.id)], [1000, 1001]);
     assert.equal(plan[0].title, 'Due tomorrow 🗓️');
     assert.match(plan[0].body, /^Rent: Rs\s?18,000\.00$/);
+  });
+
+  test('a reminder weeks away is planned now, so it comes even if the app is not opened until then', (t) => {
+    const { L, S, close } = makeApp(); t.after(close); // now: Wed 7 Oct
+    on(S, { reminders: true });
+    S.reminders.push({ id: 'm1', title: 'Insurance renewal', date: '2026-11-20', amount: 25000, dir: 'out', frequency: '', anchorDay: 20, done: false });
+    S.reminders.push({ id: 'm2', title: 'Too far', date: '2026-12-20', amount: 0, dir: 'out', frequency: '', anchorDay: 20, done: false });
+    const plan = L.planNotifications();
+    assert.equal(plan.length, 1, 'only the one within 60 days');
+    assert.equal(when(plan[0]), '2026-11-20 09:00');
+    assert.equal(plan[0].id, 2000);
+    assert.match(plan[0].body, /^Today: Rs\s?25,000\.00$/);
+  });
+
+  test('many payments and reminders: the soonest 150 of each, with ids that never run into each other', (t) => {
+    const { L, S, cash, expenseCat, close } = makeApp(); t.after(close);
+    on(S, { bills: true, reminders: true, daily: true, summary: true });
+    // 5 daily payments for 60 days = about 300 notifications, more than the 150 kept
+    for (let i = 0; i < 5; i++) S.recurring.push({ id: 'd' + i, type: 'expense', amount: 100, note: 'Bus ' + i, categoryId: expenseCat('Transport').id,
+      frequency: 'daily', nextDate: '2026-10-08', anchorDay: 8, accountId: cash.id, active: true });
+    for (let i = 0; i < 4; i++) S.reminders.push({ id: 'w' + i, title: 'Weekly ' + i, date: '2026-10-08', amount: 0, dir: 'out', frequency: 'weekly', anchorDay: 8, done: false });
+    const plan = L.planNotifications();
+    const bills = plan.filter((x) => x.id >= 1000 && x.id < 2000), rems = plan.filter((x) => x.id >= 2000);
+    assert.equal(bills.length, 150);
+    assert.equal(when(bills[0]), '2026-10-08 09:00', 'the soonest are kept');
+    assert.equal(rems.length, 4 * 9, '4 weekly reminders, 9 times each in 60 days');
+    assert.equal(new Set(plan.map((x) => x.id)).size, plan.length, 'every id is different');
+    assert.ok(plan.length < 500, 'under Android’s limit');
   });
 
   test('weekly limit warning: the morning after passing 80%, once a week', (t) => {
@@ -2280,7 +2309,7 @@ describe('reminders', () => {
     const { L, S, close } = makeApp(); t.after(close);
     S.settings.notify = { ...S.settings.notify, daily: false, bills: false, limit: false, summary: false, reminders: true };
     rem(S, { title: 'School fees', date: '2026-10-09', amount: 3000 });
-    rem(S, { title: 'Far away', date: '2026-10-30' });
+    rem(S, { title: 'Far away', date: '2026-12-30' }); // after the 60 days
     let plan = L.planNotifications();
     assert.equal(plan.length, 1);
     assert.equal(plan[0].title, '🔔 School fees');
