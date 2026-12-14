@@ -1082,7 +1082,7 @@ function reminderForm(saved = {}) {
       <label class="field"><span>Amount (${esc(state.settings.symbol)}) <span class="muted" style="font-weight:400">(optional)</span></span><input class="input calc" id="mAmt" type="text" inputmode="decimal" autocomplete="off" value="${r.amount || ''}" placeholder="0"></label>
       <div class="seg" id="mDir" role="radiogroup" aria-label="Money out or in">${[['out', 'Money out'], ['in', 'Money in']].map(([v, l]) => `<button type="button" role="radio" data-v="${v}" aria-checked="${dir === v}" class="${dir === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <p class="hint" style="margin:0">With an amount, it counts in the expected balance on the Calendar.</p>
-      ${isNativeApp() ? `<label class="set-row" style="padding:0"><span class="set-label"><b>Remind me on my phone</b><span class="hint">At 9:00 that morning, for all your reminders</span></span><input type="checkbox" class="switch" id="mPhone" ${notifySettings().reminders ? 'checked' : ''} aria-label="Remind me on my phone"></label>` : ''}
+      ${isNativeApp() ? `<label class="set-row" style="padding:0"><span class="set-label"><b>Remind me on my phone</b><span class="hint">At 9:00 that morning</span></span><input type="checkbox" class="switch" id="mPhone" ${notifySettings().reminders && r.phone !== false ? 'checked' : ''} aria-label="Remind me on my phone"></label>` : ''}
     </div>`,
     foot: `${isEdit ? '<button class="btn danger left" id="mDel">Delete</button>' : ''}${isEdit && !r.done ? `<button class="btn" id="mDone">Done</button>` : ''}
       <button class="btn" data-close>Cancel</button><button class="btn primary" id="mSave">Save</button>`,
@@ -1097,13 +1097,15 @@ function reminderForm(saved = {}) {
         const amount = round2(parseFloat($('#mAmt', m).value) || 0);
         if (amount < 0) return toast('Enter the amount without a minus; choose Money out or Money in');
         const frequency = $('#mRep', m).value;
-        const rec = { title, date, amount, dir, frequency, anchorDay: parseISO(date).getDate(), done: isEdit && date === r.date ? !!r.done : false };
+        // The phone box is this reminder's own (phone: false = not on the phone; old reminders have none = yes).
+        // Settings → Notifications → Your reminders stays the main switch: ticking the box while it is off turns it on.
+        // Left unticked while the main switch is off says nothing about this reminder, so its choice is kept.
+        const box = $('#mPhone', m)?.checked, mainOn = notifySettings().reminders;
+        const phone = box === undefined || (!mainOn && !box) ? r.phone !== false : box;
+        const rec = { title, date, amount, dir, frequency, anchorDay: parseISO(date).getDate(), done: isEdit && date === r.date ? !!r.done : false, phone };
         if (isEdit) Object.assign(state.reminders.find((x) => x.id === r.id), rec); else state.reminders.push({ id: uid(), ...rec });
-        // The phone box is the same switch as Settings → Notifications → Your reminders.
-        const phone = $('#mPhone', m)?.checked;
         save(); closeModal(); render(); toast('Reminder saved');
-        if (phone && !notifySettings().reminders) await turnOnNotify('reminders');
-        else if (phone === false && notifySettings().reminders) { state.settings.notify = { ...notifySettings(), reminders: false }; save(); }
+        if (box && !mainOn) await turnOnNotify('reminders');
       };
       const done = $('#mDone', m);
       if (done) done.onclick = () => {
@@ -2522,8 +2524,9 @@ function planNotifications(nowMs = now().getTime()) {
     addSoonest(1000, list);
   }
   if (n.reminders) {
-    // The morning of each reminder.
-    addSoonest(2000, calEvents(t, last).filter((e) => e.kind === 'remind').map((e) => ({ at: notifyAt(e.date, NOTIFY_MORNING),
+    // The morning of each reminder, except ones set not to remind on the phone.
+    const quiet = new Set(state.reminders.filter((x) => x.phone === false).map((x) => x.id));
+    addSoonest(2000, calEvents(t, last).filter((e) => e.kind === 'remind' && !quiet.has(e.remId)).map((e) => ({ at: notifyAt(e.date, NOTIFY_MORNING),
       title: `🔔 ${e.label}`, body: e.amount ? `Today: ${money(Math.abs(e.amount))}${e.amount > 0 ? ' coming in' : ''}` : 'Your reminder for today' })));
   }
   const w = weekInfo(t);
@@ -2602,7 +2605,7 @@ function notifyPanel() {
     ${row('bills', 'Payment due tomorrow', 'The day before a scheduled payment or income, at 9:00.')}
     ${row('limit', 'Weekly limit warning', 'Once a week, the morning after you pass 80% of your weekly limit.')}
     ${row('summary', 'Weekly summary', 'On the last evening of your week: what you spent and how it went.')}
-    ${row('reminders', 'Your reminders', 'At 9:00 on the day of each reminder you add on the Calendar.')}
+    ${row('reminders', 'Your reminders', 'At 9:00 on the day of each reminder you add on the Calendar. You can turn it off for one reminder in that reminder.')}
   </div><p class="hint set-foot">Your phone shows these itself. Nothing is sent anywhere.</p></section>`;
 }
 /* Turns one kind of phone notification on, after Android allows it (Android 13+ asks; older versions just allow).

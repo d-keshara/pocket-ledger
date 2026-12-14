@@ -978,6 +978,33 @@ describe('phone notifications (Android app)', () => {
     }
   });
 
+  test('unticking "Remind me on my phone" quiets only that reminder, not all of them', async (t) => {
+    const { w, L, S, doc, close } = makeApp(); t.after(close);
+    phone(w);
+    on(S, { reminders: true });
+    S.reminders.push({ id: 'a', title: 'School fees', date: '2026-10-09', amount: 0, dir: 'out', frequency: '', anchorDay: 9, done: false });
+    S.reminders.push({ id: 'b', title: 'Old reminder', date: '2026-10-10', amount: 0, dir: 'out', frequency: '', anchorDay: 10, done: false }); // saved before 1.9.12: no phone field
+    L.reminderForm(S.reminders[0]);
+    const box = doc.querySelector('#mPhone');
+    assert.equal(box.checked, true, 'on, since the main switch is on');
+    box.checked = false;
+    await doc.querySelector('#mSave').onclick();
+    assert.equal(S.settings.notify.reminders, true, 'the main switch stays on');
+    assert.equal(S.reminders[0].phone, false);
+    assert.deepEqual([...L.planNotifications().map((x) => x.title)], ['🔔 Old reminder'], 'old reminders still remind');
+  });
+
+  test('with the main switch off, an unticked box keeps the reminder’s own choice', async (t) => {
+    const { w, L, S, doc, close } = makeApp(); t.after(close);
+    phone(w);
+    on(S, { reminders: false });
+    L.reminderForm();
+    doc.querySelector('#mTitle').value = 'Insurance';
+    assert.equal(doc.querySelector('#mPhone').checked, false);
+    await doc.querySelector('#mSave').onclick();
+    assert.equal(S.reminders[0].phone, true, 'turning Your reminders on later in Settings includes it');
+  });
+
   test('daily reminder: 7 evenings at the chosen time, but not tonight if something was added today', (t) => {
     const { L, S, add, expenseCat, close } = makeApp(); t.after(close);
     on(S, { daily: true, dailyTime: '21:30' });
