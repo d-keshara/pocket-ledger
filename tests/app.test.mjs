@@ -1427,11 +1427,12 @@ describe('1.5.0 bug fixes', () => {
     assert.match(root.querySelector('h1').textContent, /Bills & subscriptions/);
     const kinds = [...root.querySelectorAll('.rec-group')].map((g) => g.dataset.kind);
     assert.deepEqual(kinds, ['income', 'housing', 'bill', 'subscription']);
-    const tiles = [...root.querySelectorAll('.fixed-sum .stat')].map((x) => x.textContent.replace(/\s+/g, ' '));
-    assert.match(tiles[0], /Fixed costs a month.*25,500/);   // 18,000 + 1,500 + 4,000 + 24,000 / 12
-    assert.match(tiles[1], /In a year.*306,000/);
-    assert.match(tiles[2], /Left after fixed costs.*74,500/);
+    const top = root.querySelector('.fixed-card').textContent.replace(/\s+/g, ' ');
+    assert.match(top, /Fixed costs a month.*25,500/);   // 18,000 + 1,500 + 4,000 + 24,000 / 12
+    assert.match(top, /306,000 a year/);
+    assert.match(top, /Left after fixed costs.*74,500/);
     assert.match(root.querySelector('.fixed-share').textContent, /26% of your income goes to fixed costs/);
+    assert.equal(root.querySelector('#addSalary'), null, 'salary is there, so no "Add salary"');
     assert.match(root.querySelector('[data-kind="bill"]').textContent, /Tomorrow/, 'electricity is due tomorrow');
     assert.match(root.querySelector('[data-kind="housing"]').textContent, /In 3 days.*216,000 a year/s);
   });
@@ -1453,6 +1454,42 @@ describe('1.5.0 bug fixes', () => {
     assert.equal(S.recurring[0].nextDate, '2026-11-05', 'on to next month');
     assert.equal(S.recurring[0].amount, 4000, 'the usual amount stays');
     assert.equal(doc.querySelector('[data-rec-paid]'), null, 'no longer due');
+  });
+
+  test('touch screens: no keyboard when opening a saved item, still one for a new one', (t) => {
+    const { w, L, S, doc, cash, expenseCat, close } = makeApp(); t.after(close);
+    w.matchMedia = (q) => ({ matches: q === '(pointer: coarse)' });
+    S.recurring.push({ id: 'rn', type: 'expense', amount: 35000, note: 'Rent', categoryId: expenseCat('Rent').id, frequency: 'monthly', nextDate: '2026-10-20', anchorDay: 20, accountId: cash.id, active: true });
+    L.ui.view = 'recurring'; L.render();
+    doc.querySelector('[data-rec-row="rn"]').click();
+    assert.notEqual(doc.activeElement?.id, 'rn', 'saved bill: Name not focused, so no keyboard');
+    doc.querySelector('.modal [data-close]').click();
+    doc.querySelector('#addRec').click();
+    assert.equal(doc.activeElement?.id, 'rn', 'new bill: straight to typing the name');
+    doc.querySelector('.modal [data-close]').click();
+    w.matchMedia = () => ({ matches: false }); // computer: always focused, as before
+    doc.querySelector('[data-rec-row="rn"]').click();
+    assert.equal(doc.activeElement?.id, 'rn');
+  });
+
+  test('Bills on a phone: a row opens the payment, Mark paid in a row does not, Pause and Delete are in the payment', (t) => {
+    const { L, S, doc, cash, expenseCat, close } = makeApp(); t.after(close); // today: 7 Oct
+    S.recurring.push({ id: 'el', type: 'expense', amount: 4000, note: 'Electricity', categoryId: expenseCat('Bills').id, frequency: 'monthly', nextDate: '2026-10-05', anchorDay: 5, accountId: cash.id, active: true, pay: 'manual' });
+    L.ui.view = 'recurring'; L.render();
+    const row = () => doc.querySelector('[data-rec-row="el"]');
+    assert.match(row().textContent, /Electricity.*Overdue.*Every month/s);
+    assert.ok(doc.querySelector('#addSalary'), 'no income yet: offers Add salary');
+    row().querySelector('[data-rec-paid]').click();
+    assert.match(doc.querySelector('.modal h2').textContent, /Mark paid/, 'the button, not the row');
+    doc.querySelector('.modal [data-close]').click();
+    row().click();
+    assert.match(doc.querySelector('.modal h2').textContent, /Edit payment/);
+    doc.querySelector('#rTog').click();
+    assert.equal(S.recurring[0].active, false, 'paused from the payment');
+    assert.match(row().textContent, /Paused/);
+    row().click(); assert.equal(doc.querySelector('#rTog').textContent, 'Resume');
+    doc.querySelector('#rDel').click(); doc.querySelector('#okb').click();
+    assert.equal(S.recurring.length, 0, 'deleted from the payment');
   });
 
   test('automatic is the default (also for payments saved before the choice) and says where the money went', async (t) => {

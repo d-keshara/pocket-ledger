@@ -328,7 +328,7 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overscroll-behavior: none; touch-action: pan-x pan-y; }
 /* touch-action: allow scrolling only, so no pinch-zoom and no double-tap zoom */
-.phone-only { display: none; } /* stop the whole app rubber-banding on iPhone; content still scrolls */
+/* (above) stop the whole app rubber-banding on iPhone; content still scrolls */
 body {
   background: var(--bg); color: var(--ink);
   font: 14px/1.5 var(--body);
@@ -778,6 +778,7 @@ input.switch:disabled { opacity: .5; cursor: default; }
 .alert-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .alert.rem-due { align-items: center; flex-wrap: wrap; }
 .alert.rem-due > div:first-of-type { flex: 1; min-width: 200px; }
+.head + .alert.rem-due { margin: 0 0 18px; }  /* Home: right under the greeting, above the week card */
 
 /* onboarding */
 .welcome { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 30px; background: var(--side); }
@@ -1036,6 +1037,13 @@ input.switch:disabled { opacity: .5; cursor: default; }
     border-radius: 18px 18px 0 0;
     padding-bottom: env(safe-area-inset-bottom);
   }
+  /* Save / Cancel stay pinned at the bottom, just above the phone's own buttons, while a long form scrolls behind.
+     Without this they sat under Android's ◀ ● ■ buttons until the form was scrolled to the end. */
+  .modal-foot {
+    position: sticky; bottom: calc(-1 * env(safe-area-inset-bottom)); z-index: 1;
+    background: var(--surface); border-top: 1px solid var(--line); padding-top: 12px;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom)); margin-bottom: calc(-1 * env(safe-area-inset-bottom));
+  }
 
   /* Exercise 2: 16px stops iPhone zooming into text boxes */
   .input { font-size: 16px; }
@@ -1046,19 +1054,6 @@ input.switch:disabled { opacity: .5; cursor: default; }
   .head .seg { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
   .head .seg button { padding: 7px 4px; }
 
-  /* Bills table: only Name and Amount; the next date, its tag and "repeats" move under the name */
-  .rec-table th:nth-child(2), .rec-table td:nth-child(2),
-  .rec-table th:nth-child(3), .rec-table td:nth-child(3),
-  .rec-table th:nth-child(4), .rec-table td:nth-child(4) { display: none; }
-  .phone-only { display: inline; }
-  .desk-only { display: none; }
-  .rec-group .rec-table { table-layout: auto; }
-  .rec-table .tag { margin-left: 4px; }
-  .rec-table th, .rec-table td { padding: 10px 3px; white-space: nowrap; }
-  .rec-table td:first-child { white-space: normal; width: 100%; }  /* the name takes the spare width */
-  .rec-table .icon-btn { padding: 5px; }
-  .fixed-sum { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .fixed-sum > :last-child { grid-column: 1 / -1; }
 }
 
 /* Exercise 1: touch screens can't hover, so always show edit/delete */
@@ -1445,8 +1440,32 @@ input.switch:disabled { opacity: .5; cursor: default; }
 }
 
 /* Bills & subscriptions: the month / year / left-over tiles, the share of income bar, one panel per kind */
-.fixed-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 18px; }
-.fixed-share { margin-top: 18px; }
+.fixed-card { margin-top: 18px; }
+.fixed-top { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.fixed-card .k { color: var(--ink-2); font-size: 13px; }
+.fixed-card .v { font-family: var(--num); font-size: 30px; font-weight: 600; line-height: 1.25; margin: 2px 0 1px; --minor: .55em; }
+.fixed-card .d { font-size: 12.5px; color: var(--muted); }
+.fixed-left { border-left: 1px solid var(--line); padding-left: 24px; }
+.fixed-share { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.fixed-hint { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--ink-2); }
+.rec-list { display: none; }
+.rec-item .amt { font-size: 16px; }
+.rec-item .amt .rec-per { margin-top: 1px; }
+.rec-item .t2 .tag { margin: 0 6px 0 0; }
+.rec-item .rec-paid { display: block; margin: 7px 0 2px; }
+.rec-item.off { opacity: .55; }
+.rec-group h2 { margin-bottom: 6px; }
+.rec-item { align-items: start; }
+.rec-item .t2 { white-space: normal; line-height: 1.6; }
+/* Phones: a list of rows instead of the table (too many columns for a phone). After the rules above, so it wins. */
+@media (max-width: 640px) {
+  .rec-group .rec-table { display: none; }
+  .rec-group .rec-list { display: flex; }
+  .rec-group { padding: 16px 16px 8px; }
+  .fixed-top { grid-template-columns: 1fr; gap: 14px; }
+  .fixed-left { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 14px; }
+}
 .fixed-share-top { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 13.5px; margin-bottom: 10px; }
 .goal-bar.high i { background: var(--warn); }
 .rec-group { margin-top: 18px; }

@@ -3,7 +3,7 @@
 'use strict';
 
 /* ================= constants ================= */
-const APP_VERSION = '1.9.12';
+const APP_VERSION = '1.9.13';
 const AUTHOR = 'D. Kezara';
 const PALETTE = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948', '#5f6b66', '#0f6b5c'];
 const CURRENCIES = [
@@ -424,7 +424,10 @@ function openModal({ title, body, foot, onMount, wide, onClose }) {
   document.body.appendChild(ov);
   onMount?.(ov);
   const f = ov.querySelector('[autofocus]') || ov.querySelector('input, select, button');
-  f?.focus(); f?.select?.();
+  // Touch screens: the keyboard only for an empty box (something new to type). Opening a saved bill or expense
+  // to look at it or change the date shouldn't cover half the window with the keyboard.
+  const keyboard = f?.matches('input:not([type=checkbox], [type=radio], [type=date], [type=time]), textarea');
+  if (!(keyboard && f.value && window.matchMedia?.('(pointer: coarse)').matches)) { f?.focus(); f?.select?.(); }
   return ov;
 }
 function closeModal() {
@@ -1378,9 +1381,9 @@ function viewDashboard() {
   return `<div class="head home-head"><div class="head-title"><h1>${greetingHtml()}</h1><p>${DAY_LONG[parseISO(t).getDay()]}, ${parseISO(t).getDate()} ${MONTH_LONG[parseISO(t).getMonth()]}</p></div>
     <div class="head-tools"><div class="tools-row">${cloudButton()}<button class="btn set-btn" type="button" data-go="settings" aria-label="Settings" title="Settings">${icon('gear')}</button></div>${themeToggle()}</div>
     <div class="actions"><button class="btn" data-add="income">${icon('plus')}Income</button><button class="btn primary" data-add="expense">${icon('plus')}Expense</button><button class="btn calc-open" data-calc-pad aria-label="Calculator" title="Calculator">${icon('calc')}</button><button class="btn calc-open" id="openCal" aria-label="Calendar" title="Calendar">${icon('calendar')}</button></div></div>
+    ${overdueCard()}
     <section class="runway" aria-label="Today and this week">${lead}<div class="days">${daysHtml}</div>${notes}</section>
     ${alertHtml}
-    ${overdueCard()}
     ${backupCard()}
     <div class="stats">
       <div class="stat"><div class="k">Total balance</div><div class="v ${totalBalance() < 0 ? 'neg' : ''}">${moneyHtml(totalBalance())}</div><div class="d">${state.accounts.length} account${state.accounts.length === 1 ? '' : 's'}</div></div>
@@ -1403,7 +1406,8 @@ function viewDashboard() {
     </div>`;
 }
 
-/* Home: reminders whose day has passed, so one isn't forgotten once its day is over (they were only on the Calendar). */
+/* Home: reminders whose day has passed, so one isn't forgotten once its day is over (they were only on the Calendar).
+   Shown above the week card: lower down, the phone's floating + button sat on its Open button. */
 function overdueCard() {
   const list = overdueReminders(); if (!list.length) return '';
   const x = list[0];
@@ -1758,15 +1762,16 @@ function viewRecurring() {
   const live = list.filter((r) => r.active);
   const costYear = sum(live.filter((r) => r.type === 'expense'), perYear), incYear = sum(live.filter((r) => r.type === 'income'), perYear);
   const costMonth = costYear / 12, incMonth = incYear / 12, share = incMonth ? costMonth / incMonth : 0;
-  const tile = (k, v, d, cls = '') => `<div class="stat"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="d">${d}</div></div>`;
-  const summary = `<div class="fixed-sum">
-      ${tile('Fixed costs a month', moneyHtml(costMonth), plural(live.filter((r) => r.type === 'expense').length, 'payment'))}
-      ${tile('In a year', moneyHtml(costYear), 'Yearly fees counted in full')}
-      ${incMonth ? tile('Left after fixed costs', moneyHtml(incMonth - costMonth), `a month, from ${esc(money(incMonth, { short: true }))} scheduled income`, incMonth < costMonth ? 'neg' : 'pos')
-        : tile('Left after fixed costs', '—', 'Add your salary here to see this')}
-    </div>
-    ${incMonth ? `<div class="panel fixed-share"><div class="fixed-share-top"><span><b>${Math.round(share * 100)}%</b> of your income goes to fixed costs</span><span class="muted">${share > .5 ? 'Over half: see what you can cut' : 'The rest is yours to spend and save'}</span></div>
-      <div class="goal-bar ${share > .5 ? 'high' : ''}"><i style="width:${(clamp(share, 0, 1) * 100).toFixed(1)}%"></i></div></div>` : ''}`;
+  // One card: what fixed costs take a month (and a year), then what is left of scheduled income, or how to see that.
+  const summary = `<section class="panel fixed-card">
+      <div class="fixed-top"><div><div class="k">Fixed costs a month</div><div class="v">${moneyHtml(costMonth)}</div>
+        <div class="d">${plural(live.filter((r) => r.type === 'expense').length, 'payment')} · ${esc(money(costYear, { short: true }))} a year</div></div>
+      ${incMonth ? `<div class="fixed-left"><div class="k">Left after fixed costs</div><div class="v ${incMonth < costMonth ? 'neg' : 'pos'}">${moneyHtml(incMonth - costMonth)}</div>
+        <div class="d">a month, from ${esc(money(incMonth, { short: true }))} income</div></div>` : ''}</div>
+      ${incMonth ? `<div class="fixed-share"><div class="fixed-share-top"><span><b>${Math.round(share * 100)}%</b> of your income goes to fixed costs</span><span class="muted">${share > .5 ? 'Over half: see what you can cut' : 'The rest is yours to spend and save'}</span></div>
+        <div class="goal-bar ${share > .5 ? 'high' : ''}"><i style="width:${(clamp(share, 0, 1) * 100).toFixed(1)}%"></i></div></div>`
+        : `<div class="fixed-hint"><span>Add your salary to see what’s left each month.</span><button class="btn small" type="button" id="addSalary">${icon('plus')}Add salary</button></div>`}
+    </section>`;
   // "Today", "Tomorrow", "In 3 days": a tag on payments due in the next week.
   const due = (r) => { const d = daysBetween(t, r.nextDate); return d > 7 ? '' : `<span class="tag ${d <= 1 ? 'due-now' : 'due-soon'}">${d < 0 ? 'Overdue' : d <= 1 ? 'Due' : `In ${d} days`}</span>`; };
   // "I pay it myself" and due: a Mark paid button by the date (on phones under the name).
@@ -1774,20 +1779,35 @@ function viewRecurring() {
   const how = (r) => manualPay(r) ? '' : '<span class="tag auto-tag" title="Logged by itself on the day">Auto</span>';
   // Under the amount: the same cost a year (monthly ones) or a month (everything else).
   const per = (r) => r.frequency === 'monthly' ? `${money(perYear(r), { short: true })} a year` : `≈ ${money(perYear(r) / 12, { short: true })} a month`;
-  const row = (r) => `<tr style="${r.active ? '' : 'opacity:.5'}"><td><b>${esc(r.note || catName(r.categoryId))}</b>${how(r)}<div class="muted" style="font-size:12.5px"><span class="desk-only">${esc(acc(r.accountId)?.name || '')}</span><span class="phone-only">${r.active ? `${fmtDate(r.nextDate)}${due(r)}` : 'Paused'} · ${FREQ[r.frequency]}${paid(r)}</span></div></td>
+  const row = (r) => `<tr style="${r.active ? '' : 'opacity:.5'}"><td><b>${esc(r.note || catName(r.categoryId))}</b>${how(r)}<div class="muted" style="font-size:12.5px">${esc(acc(r.accountId)?.name || '')}</div></td>
       <td><i class="dot" style="background:${cat(r.categoryId)?.color}"></i> ${esc(catName(r.categoryId))}</td><td>${FREQ[r.frequency]}</td><td>${r.active ? `${fmtDate(r.nextDate)}${due(r)}${paid(r)}` : 'Paused'}</td>
       <td class="r amt-cell ${r.type === 'income' ? 'pos' : ''}">${moneyHtml(r.type === 'income' ? r.amount : -r.amount, { sign: true })}<div class="rec-per">${esc(per(r))}</div></td>
       <td class="r" style="white-space:nowrap"><button class="icon-btn" data-rec-toggle="${r.id}" aria-label="${r.active ? 'Pause' : 'Resume'}" data-tip="${r.active ? 'Pause' : 'Resume'}">${icon(r.active ? 'pause' : 'play')}</button><button class="icon-btn" data-rec-edit="${r.id}" aria-label="Edit">${icon('edit')}</button><button class="icon-btn" data-rec-del="${r.id}" aria-label="Delete">${icon('trash')}</button></td></tr>`;
+  // Phones: a list instead of the table. The whole row opens the payment (Pause and Delete are in there too).
+  const item = (r) => { const c = cat(r.categoryId), name = r.note || catName(r.categoryId), color = c?.color || '#5f6b66';
+    return `<div class="tx tx-tap rec-item ${r.active ? '' : 'off'}" data-rec-row="${r.id}" role="button" tabindex="0" aria-label="Edit ${esc(name)}">
+      <div class="glyph" style="background:${color};--c:${color}"><span class="g-l">${esc(catName(r.categoryId)[0])}</span>${catIcon(c?.name)}</div>
+      <div style="min-width:0"><div class="t1">${esc(name)}${how(r)}</div>
+        <div class="t2">${r.active ? `${due(r)}${fmtDate(r.nextDate)} · ${FREQ[r.frequency]}` : 'Paused'}</div>${paid(r)}</div>
+      <div class="amt ${r.type === 'income' ? 'pos' : ''}">${moneyHtml(r.type === 'income' ? r.amount : -r.amount, { sign: true })}<div class="rec-per">${esc(per(r))}</div></div></div>`; };
   const groups = Object.entries({ income: 'Income', ...REC_KINDS }).map(([k, label]) => {
     const items = list.filter((r) => recKind(r) === k); if (!items.length) return '';
     const month = sum(items.filter((r) => r.active), perYear) / 12;
     return `<div class="panel rec-group" data-kind="${k}"><h2>${label}<small>${esc(money(month, { short: true }))} a month</small></h2>
-      <table class="table rec-table"><thead><tr><th>Name</th><th>Category</th><th>Repeats</th><th>Next</th><th class="r">Amount</th><th></th></tr></thead><tbody>${items.map(row).join('')}</tbody></table></div>`;
+      <table class="table rec-table"><thead><tr><th>Name</th><th>Category</th><th>Repeats</th><th>Next</th><th class="r">Amount</th><th></th></tr></thead><tbody>${items.map(row).join('')}</tbody></table>
+      <div class="tx-list rec-list">${items.map(item).join('')}</div></div>`;
   }).join('');
   return `<div class="head"><div><h1>Bills & subscriptions</h1><p>Rent, bills, subscriptions and salary: set them once. Automatic ones are logged on their day; the rest wait for Mark paid.</p></div>
     <div class="actions"><button class="btn primary" id="addRec">${icon('plus')}Add a payment</button></div></div>
     ${list.length ? summary + groups : `<div class="panel">${empty('repeat', 'Nothing added yet', 'Add your rent, bills, subscriptions and salary so you see what they cost and never forget to log them.', `<button class="btn primary" id="addRec2">${icon('plus')}Add a payment</button>`)}</div>`}`;
 }
+function toggleRec(id) {
+  const r = state.recurring.find((x) => x.id === id); if (!r) return;
+  r.active = !r.active; if (r.active && r.nextDate < today()) r.nextDate = today();
+  postDueRecurring(); save(); render(); toast(r.active ? 'Resumed' : 'Paused');
+}
+const deleteRec = (id) => confirmBox('Delete scheduled payment?', 'Future payments stop. Ones already logged stay in your history.', 'Delete',
+  () => { state.recurring = state.recurring.filter((r) => r.id !== id); save(); render(); });
 const payHint = (pay) => pay === 'manual' ? 'On its day it shows as Due. Tap Mark paid, and change the amount if it was different.'
   : 'It’s logged and taken from the account by itself on the day. If the first date is today or earlier, that happens as soon as you save.';
 function recForm(saved = {}) {
@@ -1807,8 +1827,9 @@ function recForm(saved = {}) {
     <p class="hint" id="rpHint">${payHint(r.pay)}</p></div>`;
   openModal({
     title: r.id ? 'Edit payment' : 'Add a payment', body: body(),
-    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="rs">Save</button>',
+    foot: `${r.id ? `<button class="btn danger left" id="rDel">Delete</button><button class="btn" id="rTog">${r.active ? 'Pause' : 'Resume'}</button>` : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="rs">Save</button>`,
     onMount: (m) => {
+      if (r.id) { $('#rDel', m).onclick = () => deleteRec(r.id); $('#rTog', m).onclick = () => { closeModal(); toggleRec(r.id); }; }
       const bindType = () => $$('#rtype button', m).forEach((b) => b.onclick = () => { type = b.dataset.v; const keep = { note: $('#rn', m).value, amount: $('#ra', m).value, kind: $('#rk', m)?.value || r.kind, pay: $('#rp', m).value }; Object.assign(r, keep); $('.modal-body', m).innerHTML = body(); bindType(); bindPay(); });
       const bindPay = () => { $('#rp', m).onchange = () => { $('#rpHint', m).textContent = payHint($('#rp', m).value); }; };
       bindType(); bindPay();
@@ -2527,8 +2548,14 @@ function bindCommon(root) {
   on('#addRec, #addRec2', () => recForm());
   on('[data-rec-edit]', (el) => recForm(state.recurring.find((r) => r.id === el.dataset.recEdit)));
   on('[data-rec-paid]', (el) => payForm(state.recurring.find((r) => r.id === el.dataset.recPaid)));
-  on('[data-rec-toggle]', (el) => { const r = state.recurring.find((x) => x.id === el.dataset.recToggle); r.active = !r.active; if (r.active && r.nextDate < today()) r.nextDate = today(); postDueRecurring(); save(); render(); toast(r.active ? 'Resumed' : 'Paused'); });
-  on('[data-rec-del]', (el) => confirmBox('Delete scheduled payment?', 'Future payments stop. Ones already logged stay in your history.', 'Delete', () => { state.recurring = state.recurring.filter((r) => r.id !== el.dataset.recDel); save(); render(); }));
+  on('[data-rec-toggle]', (el) => toggleRec(el.dataset.recToggle));
+  on('[data-rec-del]', (el) => deleteRec(el.dataset.recDel));
+  on('#addSalary', () => recForm({ type: 'income' }));
+  $$('[data-rec-row]', root).forEach((row) => {
+    const open = () => recForm(state.recurring.find((r) => r.id === row.dataset.recRow));
+    row.onclick = (e) => { if (!e.target.closest('button')) open(); };
+    row.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === row) { e.preventDefault(); open(); } };
+  });
   on('#addAcc', () => accForm());
   on('[data-acc-edit]', (el) => accForm(acc(el.dataset.accEdit)));
   on('[data-acc-del]', (el) => {
